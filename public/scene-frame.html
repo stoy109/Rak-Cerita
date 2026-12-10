@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Visual adegan</title>
+  <style>
+    @font-face { font-family: Hanuman; src: url('/fonts/hanuman-400.ttf'); font-display: swap; }
+    *, *::before, *::after { box-sizing: border-box; }
+    html { overflow: clip; }
+    body { margin: 0; color: var(--scene-text); background: var(--scene-bg); }
+    .scene-design { display: flow-root; font: clamp(1.06rem, .98rem + .6vw, 1.55rem)/1.6 Hanuman, Georgia, serif; }
+    story-beat { display: block; overflow-wrap: anywhere; }
+    .beat { margin: 0; white-space: pre-wrap; }
+    .beat-thought { font-style: italic; }
+    .beat-system { font-family: ui-monospace, monospace; }
+    .beat-shout { font-weight: bold; }
+    .beat-spacer { block-size: calc(16 * var(--scene-vh)); }
+    .beat-spacer.medium { block-size: calc(30 * var(--scene-vh)); }
+    .beat-spacer.tall { block-size: calc(48 * var(--scene-vh)); }
+    .beat img { display: block; max-inline-size: 100%; block-size: auto; }
+    .fx-blood { color: var(--scene-blood); font-weight: bold; }
+    .fx-whisper { font-style: italic; letter-spacing: .08em; }
+  </style>
+  <script src="/scene-frame.js" defer></script>
+</head>
+<body>
+  <main class="scene-design"></main>
+</body>
+</html>

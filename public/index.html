@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#111111">
+  <title>Panggung Cerita</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/vendor/gsap.js" defer></script>
+  <script src="/vendor/scroll-trigger.js" defer></script>
+  <script src="/reader.js" type="module"></script>
+</head>
+<body>
+  <a class="skip" href="#main-content">Ke konten</a>
+  <div id="scene-transition" class="scene-transition" aria-hidden="true"></div>
+  <div id="design-transition" aria-hidden="true" hidden></div>
+  <div id="design-loading" hidden>
+    <progress class="visually-hidden" aria-labelledby="design-loading-label"></progress>
+    <span class="design-spinner" aria-hidden="true"></span>
+    <span id="design-loading-label" role="status">Designer lagi kerja…</span>
+  </div>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="/"><i class="panels" aria-hidden="true"></i> Panggung Cerita</a>
+      <nav class="top-nav" aria-label="Navigasi utama">
+        <a href="/" id="collection-link">Rak cerita</a>
+        <button type="button" id="open-notes" class="menu notes-trigger" aria-label="Catatan cerita"
+          aria-haspopup="dialog" aria-controls="notes-dialog" hidden>
+          <i class="notes-icon" aria-hidden="true"></i><span>Catatan cerita</span>
+        </button>
+        <button type="button" id="open-drawer" class="menu" aria-haspopup="dialog" aria-expanded="false" aria-controls="drawer">
+          <i class="menu-icon" aria-hidden="true"></i> Studio
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main-content" tabindex="-1">
+    <p id="main-status" class="status main-status" role="status">Memuat cerita…</p>
+    <section id="dashboard" class="dashboard" aria-labelledby="library-title" hidden>
+      <h1 id="library-title">Rak cerita</h1>
+      <div id="bookshelf" class="bookshelf" hidden>
+        <div class="shelf-stage">
+          <picture class="shelf-shadow" aria-hidden="true">
+            <source media="(max-width: 640px)" srcset="/bookshelf/shadow-rack-mobile.svg">
+            <img src="/bookshelf/shadow-rack.svg" alt="" width="376" height="65">
+          </picture>
+          <div id="shelf-books" class="shelf-books"></div>
+        </div>
+        <div class="shelf-selection" aria-live="polite" aria-atomic="true">
+          <h2 id="shelf-title"></h2>
+          <p id="shelf-position"></p>
+        </div>
+        <button type="button" id="shelf-open" class="primary shelf-main-button" aria-haspopup="dialog" aria-controls="book-preview">Buka buku</button>
+        <div id="shelf-controls" class="shelf-controls">
+          <button type="button" id="shelf-prev">Sebelumnya</button>
+          <button type="button" id="shelf-next">Berikutnya</button>
+        </div>
+        <p id="shelf-hint" class="shelf-hint">Geser tumpukan untuk pilih buku</p>
+      </div>
+      <div class="library-tools">
+        <button type="button" id="library-new" class="library-create" aria-haspopup="dialog" aria-controls="story-creator">
+          <i class="plus-icon" aria-hidden="true"></i> Buat cerita
+        </button>
+        <button type="button" id="library-recovery" class="library-create" aria-haspopup="dialog" aria-controls="recovery-dialog">Folder pemulihan</button>
+        <details id="library-index">
+          <summary>Daftar cerita <span id="collection-count"></span></summary>
+          <label id="library-search-label" class="library-search" hidden>
+            <span class="visually-hidden">Cari cerita</span>
+            <input type="search" id="library-search" name="cari" placeholder="Cari judul…" autocomplete="off">
+          </label>
+          <ul id="library-list" class="library-list"></ul>
+        </details>
+        <p id="library-empty" class="muted" role="status"></p>
+        <p id="library-status" class="status" role="status"></p>
+      </div>
+    </section>
+    <article id="reader" hidden>
+      <header class="cover" id="cover">
+        <div id="scene-light" class="scene-light" aria-hidden="true"></div>
+        <div class="cover-copy">
+          <p class="story-title" id="story-title"></p>
+          <h1 id="scene-title" tabindex="-1"></h1>
+          <p class="scene-meta" id="scene-meta"></p>
+        </div>
+        <a class="down" href="#story-body">Baca adegan <i aria-hidden="true"></i></a>
+      </header>
+      <div class="story-body" id="story-body">
+        <div class="reader-context">
+          <section class="recap" id="recap" aria-label="Rekap" hidden></section>
+        </div>
+        <div id="beats" class="beats"></div>
+        <div class="scene-exit" id="scene-exit">
+          <section class="actions reader-inner" aria-labelledby="decision">
+            <h2 id="decision" tabindex="-1">Mau ngapain?</h2>
+            <p id="confirm-copy" hidden></p>
+            <div id="choices" class="choices"></div>
+            <form id="action-form" hidden>
+              <label for="action">Tindakan lain</label>
+              <textarea id="action" name="action" rows="3" maxlength="2000" required placeholder="Aku… · status · recap · ooc: pertanyaan"></textarea>
+              <button type="submit" class="primary">Kirim aksi</button>
+            </form>
+            <p class="muted" id="agent-note"></p>
+            <p class="status" id="turn-status" role="status"></p>
+          </section>
+        </div>
+      </div>
+    </article>
+  </main>
+
+  <dialog id="book-preview" aria-labelledby="book-title">
+    <div class="preview-content">
+      <header class="preview-header">
+        <span>Panggung Cerita</span>
+        <button type="button" id="book-close" autofocus>Tutup</button>
+      </header>
+      <div class="preview-stage">
+        <picture class="preview-shadow" aria-hidden="true">
+          <source media="(max-width: 640px)" srcset="/bookshelf/shadow-preview-mobile.svg">
+          <img src="/bookshelf/shadow-preview.svg" alt="" width="680" height="71">
+        </picture>
+        <div id="book-spread" class="book-spread">
+          <div class="book-left" aria-hidden="true"><div id="book-cover-inset"></div></div>
+          <div class="book-right">
+            <p id="book-context" class="book-context"></p>
+            <h1 id="book-title"></h1>
+            <p id="book-description"></p>
+          </div>
+          <div id="book-jacket" class="book-jacket" aria-hidden="true"></div>
+        </div>
+      </div>
+      <p id="book-description-mobile" class="book-description-mobile"></p>
+      <div class="book-actions">
+        <a id="book-read" class="shelf-main-button">Baca cerita</a>
+        <button type="button" id="book-delete" aria-haspopup="dialog" aria-controls="book-delete-dialog">Hapus buku</button>
+        <p id="book-status" class="status" role="status"></p>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="book-delete-dialog" class="confirm-dialog" aria-labelledby="book-delete-title" aria-describedby="book-delete-description book-delete-status">
+    <h1 id="book-delete-title">Hapus buku?</h1>
+    <p id="book-delete-description"><strong id="book-delete-name"></strong> akan dipindahkan ke Folder pemulihan selama 30 hari sebelum dihapus permanen.</p>
+    <form id="book-delete-form">
+      <button type="button" id="book-delete-cancel" autofocus>Batal</button>
+      <button type="submit" class="primary danger-action" id="book-delete-confirm">Hapus buku</button>
+    </form>
+    <p id="book-delete-status" class="status" role="status"></p>
+  </dialog>
+
+  <dialog id="recovery-dialog" aria-labelledby="recovery-title">
+    <header class="recovery-header">
+      <h1 id="recovery-title" tabindex="-1">Folder pemulihan</h1>
+      <form method="dialog"><button type="submit" class="close" aria-label="Tutup folder pemulihan" autofocus></button></form>
+    </header>
+    <p class="muted">Buku dihapus permanen 30 hari setelah dikeluarkan dari rak.</p>
+    <p id="recovery-status" class="status" role="status"></p>
+    <ul id="recovery-list"></ul>
+  </dialog>
+
+  <dialog id="recovery-purge-dialog" class="confirm-dialog" aria-labelledby="recovery-purge-title" aria-describedby="recovery-purge-description recovery-purge-status">
+    <h1 id="recovery-purge-title">Hapus permanen?</h1>
+    <p id="recovery-purge-description">Naskah, progres, dan gambar karakter untuk <strong id="recovery-purge-name"></strong> akan dihapus permanen.</p>
+    <form id="recovery-purge-form">
+      <button type="button" id="recovery-purge-cancel" autofocus>Batal</button>
+      <button type="submit" id="recovery-purge-confirm" class="primary danger-action">Hapus permanen</button>
+    </form>
+    <p id="recovery-purge-status" class="status" role="status"></p>
+  </dialog>
+
+  <dialog id="notes-dialog" class="state" aria-labelledby="notes-title" closedby="any">
+    <div class="drawer-header">
+      <h2 id="notes-title">Catatan cerita</h2>
+      <form method="dialog"><button type="submit" class="close" aria-label="Tutup catatan cerita" autofocus></button></form>
+    </div>
+    <div id="state-data"></div>
+  </dialog>
+
+  <dialog id="story-creator" aria-labelledby="creator-title">
+    <div class="creator-header">
+      <h2 id="creator-title">Buat cerita</h2>
+      <form method="dialog">
+        <button type="submit" id="creator-close" class="close" aria-label="Tutup Buat cerita"></button>
+      </form>
+    </div>
+    <div id="creator-modes" class="creator-modes">
+      <h3>Mau mulai dari mana?</h3>
+      <div class="creator-options">
+        <button type="button" class="creator-option" id="creator-guided">
+          <span class="creator-mark mark-guide" aria-hidden="true"></span>
+          <span>Dipandu<small>Tulis premis, lalu pilih gaya main.</small></span>
+          <i class="arrow-icon" aria-hidden="true"></i>
+        </button>
+        <button type="button" class="creator-option" id="creator-prompt">
+          <span class="creator-mark mark-prompt" aria-hidden="true"></span>
+          <span>Tempel prompt<small>Kirim satu brief panjang yang udah lu siapin.</small></span>
+          <i class="arrow-icon" aria-hidden="true"></i>
+        </button>
+      </div>
+    </div>
+    <form id="create-form" aria-labelledby="creator-title" hidden>
+      <div id="creator-progress" class="creator-progress" hidden>
+        <progress id="creator-meter" aria-label="Progres menyusun cerita"></progress>
+        <span id="creator-step-label"></span>
+      </div>
+      <div id="creator-fields" class="creator-fields"></div>
+      <div id="creator-agent-row" class="creator-agent-row" hidden>
+        <label for="creator-agent">Pencerita</label>
+        <select id="creator-agent" name="agent" required></select>
+        <div id="creator-model-picker" hidden>
+          <label for="creator-models">Model pencerita</label>
+          <select id="creator-models" aria-describedby="creator-model-status"></select>
+          <div id="creator-custom-model-field" hidden>
+            <label for="creator-custom-model">ID model pencerita</label>
+            <input id="creator-custom-model" maxlength="160" autocomplete="off" spellcheck="false">
+          </div>
+          <p class="status" id="creator-model-status" role="status"></p>
+        </div>
+      </div>
+      <p class="status" id="creator-status" role="status"></p>
+      <div class="creator-actions">
+        <button type="button" id="creator-back">Kembali</button>
+        <button type="submit" class="primary" id="creator-next">Lanjut</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="drawer" aria-labelledby="drawer-title" closedby="any">
+    <div class="drawer-header">
+      <h2 id="drawer-title">Studio</h2>
+      <form method="dialog"><button type="submit" class="close" aria-label="Tutup studio" autofocus></button></form>
+    </div>
+    <p class="status" id="drawer-status" role="status"></p>
+
+    <section class="drawer-section" id="freebuff-step" hidden>
+      <h3>Giliran Freebuff</h3>
+      <p class="muted">Buka Freebuff di terminal. Kirim prompt ini, lalu tempel blok JSON dari balasannya.</p>
+      <form id="freebuff-form">
+        <label for="freebuff-prompt">Prompt untuk Freebuff</label>
+        <textarea id="freebuff-prompt" rows="4" readonly></textarea>
+        <button type="button" id="freebuff-copy" command="--copy" commandfor="freebuff-prompt">Salin prompt</button>
+        <p class="status" id="freebuff-copy-status" role="status"></p>
+        <label for="freebuff-response">Balasan JSON</label>
+        <textarea id="freebuff-response" name="response" rows="5" required maxlength="256000" spellcheck="false"></textarea>
+        <button type="submit" class="primary">Pakai balasan</button>
+        <button type="button" id="freebuff-cancel">Batalkan</button>
+        <p class="status" id="freebuff-status" role="status"></p>
+      </form>
+    </section>
+
+    <section class="drawer-section">
+      <h3>Cerita</h3>
+      <label for="stories">Cerita aktif</label>
+      <select id="stories" name="story"></select>
+      <button type="button" id="studio-new" class="studio-new" aria-haspopup="dialog" aria-controls="story-creator">Buat cerita baru</button>
+    </section>
+
+    <section class="drawer-section">
+      <h3>Pencerita</h3>
+      <label for="agents">Pencerita untuk giliran berikutnya</label>
+      <select id="agents" name="agent"></select>
+      <p id="agent-help" class="muted"></p>
+      <div id="model-picker" hidden>
+        <label for="models">Model</label>
+        <select id="models" name="model" aria-describedby="model-status"></select>
+        <div id="custom-model-field" hidden>
+          <label for="custom-model">ID model</label>
+          <input id="custom-model" name="custom-model" maxlength="160" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Misalnya provider/nama-model…">
+        </div>
+        <p class="status" id="model-status" role="status"></p>
+      </div>
+    </section>
+
+    <section class="drawer-section">
+      <h3>Designer adegan</h3>
+      <label for="design-agents">Agent visual</label>
+      <select id="design-agents" name="design-agent"></select>
+      <div id="design-model-picker" hidden>
+        <label for="design-models">Model designer</label>
+        <select id="design-models" aria-describedby="design-model-status"></select>
+        <div id="design-custom-model-field" hidden>
+          <label for="design-custom-model">ID model designer</label>
+          <input id="design-custom-model" maxlength="160" autocomplete="off" spellcheck="false">
+        </div>
+        <p class="status" id="design-model-status" role="status"></p>
+      </div>
+      <button id="design-now" type="button" class="studio-new" disabled>Desain adegan ini</button>
+      <p id="design-status" class="status" role="status"></p>
+    </section>
+
+    <section class="drawer-section" id="drawer-characters">
+      <h3>Gambar karakter</h3>
+      <div id="gallery" class="gallery"></div>
+      <form id="upload-form" enctype="multipart/form-data">
+        <label for="character">Nama karakter</label>
+        <input id="character" name="character" list="characters" required maxlength="100" placeholder="Misalnya Nara…">
+        <datalist id="characters"></datalist>
+        <label for="portrait">File lokal</label>
+        <input id="portrait" name="image" type="file" accept="image/png,image/jpeg,image/webp" required>
+        <p class="muted">PNG, JPEG, atau WebP hingga 8 MB.</p>
+        <div id="portrait-preview"></div>
+        <button type="submit">Pasang gambar</button>
+      </form>
+    </section>
+  </dialog>
+</body>
+</html>
