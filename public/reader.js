@@ -1,4 +1,16 @@
-import { briefOptions, promptSettings } from "/story-brief.js";
+const [{ briefOptions, promptSettings }, { translate }, { buildRecap }] = await Promise.all([
+  import("/story-brief.js"), import("/i18n.js"), import("/story-recap.js")
+]).catch(error => {
+  // A running server can serve a new reader before its asset routes have been reloaded.
+  const startup = document.getElementById("main-status");
+  const english = localStorage.getItem("panggung-language") === "en";
+  startup.lang = english ? "en" : "id";
+  startup.dataset.error = "true";
+  startup.textContent = english
+    ? "The reader could not load. Reload this page to try again."
+    : "Pembaca gagal dimuat. Muat ulang halaman ini untuk mencoba lagi.";
+  throw error;
+});
 
 const $ = id => document.getElementById(id);
 const drawer = $("drawer");
@@ -6,18 +18,49 @@ const notesDialog = $("notes-dialog");
 const creatorDialog = $("story-creator");
 const actionForm = $("action-form");
 const createForm = $("create-form");
-const uploadForm = $("upload-form");
 const freebuffForm = $("freebuff-form");
+const undoButton = $("undo-turn");
+const undoDialog = $("undo-turn-dialog");
+let undoTarget;
 let catalog;
 let current;
 let busy = false;
-let previewURL;
 let freebuffJob;
 let sceneMotion;
 let selectedAgent = localStorage.getItem("story-agent");
 let designAgent = localStorage.getItem("design-agent") || "";
 const modelLists = new Map();
 const customModelAgents = new Set();
+const limitResults = new Map();
+const limitSources = {
+  codex: {
+    live: true,
+    help: "Jendela kuota akun Codex yang dipakai server.",
+    links: [["Usage Codex", "https://chatgpt.com/codex/settings/usage"]]
+  },
+  agy: {
+    live: true,
+    help: "Kuota tersisa per kelompok model. Kalau pakai API key, cek di Google AI Studio.",
+    command: "agy usage",
+    links: [["Pemakaian API key", "https://aistudio.google.com/usage"]]
+  },
+  claude: {
+    help: "Jalankan /usage di Claude Code untuk lihat limit paket. Kalau pakai API key, cek limit di Console.",
+    links: [["Usage Claude", "https://claude.ai/settings/usage"], ["Limit API", "https://platform.claude.com/settings/limits"]]
+  },
+  opencode: {
+    help: "Limit mengikuti provider model. Kalau pakai OpenCode Go atau Zen, cek Console. Untuk provider lain, buka dashboard providernya.",
+    links: [["OpenCode Console", "https://opencode.ai/console"]]
+  },
+  cursor: {
+    help: "Kuota Cursor Agent berbagi saldo dengan aplikasi Cursor. Dashboard menampilkan saldo dan reset sesuai paket akun.",
+    links: [["Usage Cursor", "https://cursor.com/dashboard/usage"], ["Usage Grok (paket X)", "https://grok.com/dashboard"]]
+  },
+  freebuff: {
+    help: "Jalankan /usage di Freebuff untuk lihat jatah jam harian dan saldo. Kalau pakai provider sendiri, cek limit di provider itu.",
+    links: [["Usage Freebuff", "https://freebuff.com/?settings=usage"]]
+  }
+};
 const manualModel = "__custom__";
 const premiseStarters = [
   ["Misteri urban", "Kota modern yang menyembunyikan aturan gaib."],
@@ -35,8 +78,41 @@ let creatorMode;
 let creatorIndex = 0;
 const storyPath = id => "/api/stories/" + encodeURIComponent(id);
 const storyHref = id => "/?story=" + encodeURIComponent(id);
-const imagePath = (id, file) => storyPath(id) + "/characters/" + encodeURIComponent(file);
-const collectionDate = new Intl.DateTimeFormat("id-ID", { day: "numeric", month: "short" });
+const language = () => document.documentElement.lang;
+const t = (text, ...values) => translate(language(), text, ...values);
+const storyLanguage = () => current.state.settings?.language ?? (current.id === "peron-nol" ? "id" : "");
+const dateFormats = Object.fromEntries(["id", "en"].map(locale => [locale, {
+  collection: new Intl.DateTimeFormat(locale, { day: "numeric", month: "short" }),
+  recovery: new Intl.DateTimeFormat(locale, { dateStyle: "long", timeStyle: "short" }),
+  limit: new Intl.DateTimeFormat(locale, {
+    day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", timeZoneName: "short"
+  })
+}]));
+
+// Capture the static interface before any story or provider content is inserted.
+const staticText = [];
+const textWalker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+for (let item; (item = textWalker.nextNode());) {
+  const source = item.data.trim();
+  if (source && translate("en", source) !== source) staticText.push([item, item.data, source]);
+}
+const staticAttributes = [...document.querySelectorAll("[aria-label], [placeholder]")].flatMap(element =>
+  ["aria-label", "placeholder"].flatMap(name => {
+    const source = element.getAttribute(name);
+    return source && translate("en", source) !== source ? [[element, name, source]] : [];
+  })
+);
+
+function applyLanguage(locale) {
+  document.documentElement.lang = locale;
+  $("app-language").value = locale;
+  for (const [item, text, source] of staticText) {
+    if (item.isConnected) item.data = text.replace(source, t(source));
+  }
+  for (const [element, name, source] of staticAttributes) element.setAttribute(name, t(source));
+}
+
+applyLanguage(localStorage.getItem("panggung-language") === "en" ? "en" : "id");
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -51,17 +127,17 @@ function status(id, text = "", error = false) {
   target.dataset.error = String(error);
 }
 
-async function api(url, payload) {
-  const options = payload === undefined ? {} : { method: "POST" };
-  if (payload instanceof FormData) {
-    options.body = payload;
-  } else if (payload !== undefined) {
-    options.headers = { "content-type": "application/json" };
+async function api(url, payload, locale = language()) {
+  const headers = { "accept-language": locale };
+  const options = { headers };
+  if (payload !== undefined) {
+    options.method = "POST";
+    headers["content-type"] = "application/json";
     options.body = JSON.stringify(payload);
   }
   const response = await fetch(url, options);
   const body = await response.json();
-  if (!response.ok) throw new Error(body.error || "Permintaan gagal.");
+  if (!response.ok) throw new Error(body.error || translate(locale, "Permintaan gagal."));
   return body;
 }
 
@@ -154,7 +230,7 @@ let disposeSceneFrame;
 
 function mountSceneFrame(container, design, beats) {
   const frame = node("iframe", undefined, "scene-frame");
-  frame.title = "Isi adegan";
+  frame.title = t("Isi adegan");
   frame.setAttribute("sandbox", "allow-scripts");
   frame.referrerPolicy = "no-referrer";
   frame.dataset.pending = "";
@@ -176,18 +252,18 @@ function mountSceneFrame(container, design, beats) {
     status("design-status", message, true);
   }
   const timeout = setTimeout(() => {
-    showFallback("Tampilan desain belum siap setelah 15 detik. Prosa asli tetap bisa dibaca.");
+    showFallback(t("Tampilan desain belum siap setelah 15 detik. Prosa asli tetap bisa dibaca."));
   }, 15_000);
   channel.port1.onmessage = ({ data }) => {
     if (data.type === "invalid") {
-      showFallback("Slot teks di desain ini tidak lengkap. Prosa asli tetap bisa dibaca.");
+      showFallback(t("Slot teks di desain ini tidak lengkap. Prosa asli tetap bisa dibaca."));
       return;
     }
     if (data.type !== "height" || !Number.isInteger(data.height) || data.height < 1 || data.height > 100_000) return;
     clearTimeout(timeout);
     frame.style.height = data.height + "px";
     fallback.hidden = true;
-    if ("pending" in frame.dataset) status("design-status", "Visual adegan siap.");
+    if ("pending" in frame.dataset) status("design-status", t("Visual adegan siap."));
     delete frame.dataset.pending;
   };
   frame.addEventListener("load", () => {
@@ -195,8 +271,9 @@ function mountSceneFrame(container, design, beats) {
     const palette = Object.fromEntries([["--scene-bg", "--ground"], ["--scene-text", "--text"],
       ["--scene-blood", "--blood"], ["--scene-accent", "--rose"]].map(([name, from]) => [name, styles.getPropertyValue(from).trim()]));
     frame.contentWindow.postMessage({ type: "scene-design", design, palette, viewport: viewportHeight(),
+      language: storyLanguage(),
       beats: beats.map(beat => ({ kind: beat.type, direction: beat.direction,
-        markup: renderBeat(beat.character && beat.type !== "entrance" ? { ...beat, presentation: "portrait" } : beat).outerHTML }))
+        markup: renderBeat(beat).outerHTML }))
     }, "*", [channel.port2]);
   }, { once: true, signal: listeners.signal });
   window.addEventListener("resize", () => channel.port1.postMessage({ type: "viewport", height: viewportHeight() }), { signal: listeners.signal });
@@ -299,7 +376,7 @@ function renderPanels() {
     if (beat.presentation?.startsWith("phone-")) {
       if (!phone) {
         phone = node("section", undefined, "scene-phone");
-        phone.setAttribute("aria-label", "Pesan di HP");
+        phone.setAttribute("aria-label", t("Pesan di HP"));
         stack.append(phone);
       }
       panel.dataset.presentation = beat.presentation;
@@ -340,26 +417,14 @@ function renderPanels() {
   });
 }
 
-function picture(src, name, width = 240, height = 288) {
-  const img = node("img");
-  img.src = src;
-  img.alt = "Potret " + name;
-  img.width = width;
-  img.height = height;
-  img.loading = "lazy";
-  return img;
-}
-
 function renderBeat(beat) {
   if (beat.type === "spacer") {
     const space = node("div", undefined, "beat beat-spacer " + beat.size);
     space.setAttribute("aria-hidden", "true");
     return space;
   }
-  if (beat.type === "entrance" || (beat.presentation === "portrait" && beat.character)) {
-    const figure = node("figure", undefined, "beat " + (beat.type === "entrance" ? "beat-entrance" : "beat-portrait"));
-    const file = Object.hasOwn(current.images, beat.character) && current.images[beat.character];
-    if (file) figure.append(picture(imagePath(current.id, file), beat.character));
+  if (beat.type === "entrance") {
+    const figure = node("figure", undefined, "beat beat-entrance");
     const caption = node("figcaption");
     addEffects(caption, beat.text);
     figure.append(caption);
@@ -382,16 +447,16 @@ function list(items) {
 function stateGroups() {
   const s = current.state;
   return [
-    ["Urusan terbuka", s.threads], ["Kondisi", s.stats], ["Inventaris", s.inventory],
-    ["Relasi", s.relationships], ["Fakta", s.flags]
+    [t("Urusan terbuka"), s.threads], [t("Kondisi"), s.stats], [t("Inventaris"), s.inventory],
+    [t("Relasi"), s.relationships], [t("Fakta"), s.flags]
   ];
 }
 
 function renderState(showRecap) {
-  const { state, recap } = current;
+  const { state, scene } = current;
   const sheet = $("state-data");
   const clockSection = node("section", undefined, "state-section");
-  clockSection.append(node("h3", "Tekanan"));
+  clockSection.append(node("h3", t("Tekanan")));
   for (const clock of state.clocks) {
     const block = node("div", undefined, "clock");
     const label = node("p", undefined, "clock-label");
@@ -403,7 +468,7 @@ function renderState(showRecap) {
     block.append(label, progress);
     clockSection.append(block);
   }
-  if (!state.clocks.length) clockSection.append(node("p", "Belum ada tekanan aktif."));
+  if (!state.clocks.length) clockSection.append(node("p", t("Belum ada tekanan aktif.")));
   sheet.replaceChildren(clockSection);
   for (const [label, items] of stateGroups()) {
     if (!items.length) continue;
@@ -414,7 +479,10 @@ function renderState(showRecap) {
   const panel = $("recap");
   panel.hidden = !showRecap || state.turn === 0;
   if (!panel.hidden) {
-    panel.replaceChildren(node("h2", "Rekap"), node("p", recap.lastBeat));
+    const recap = buildRecap(state, scene, language());
+    const lastEvent = node("p", recap.lastBeat);
+    lastEvent.lang = storyLanguage();
+    panel.replaceChildren(node("h2", t("Rekap")), lastEvent);
     if (recap.threads.length) panel.append(list(recap.threads));
     panel.append(node("p", recap.state), node("p", recap.now));
   }
@@ -448,13 +516,13 @@ function renderModelPicker(prefix = "") {
   const model = selectedModel(agent, storagePrefix);
   const custom = customModelAgents.has(storagePrefix + agent) || (!!model && !models.some(option => option.id === model));
   const select = $(prefix + "models");
-  select.replaceChildren(new Option("Default CLI", ""), ...models.map(option => new Option(option.name, option.id)),
-    new Option("Masukkan ID model…", manualModel));
+  select.replaceChildren(new Option(t("Default CLI"), ""), ...models.map(option => new Option(option.name, option.id)),
+    new Option(t("Masukkan ID model…"), manualModel));
   select.value = custom ? manualModel : model ?? "";
   $(prefix + "custom-model-field").hidden = !custom;
   $(prefix + "custom-model").value = custom ? model ?? "" : "";
-  status(prefix + "model-status", result?.loading ? "Memuat daftar model…" :
-    result?.error ? "Daftar model belum bisa dimuat. Default CLI dan ID manual tetap tersedia." : "");
+  status(prefix + "model-status", result?.loading ? t("Memuat daftar model…") :
+    result?.error ? t("Daftar model belum bisa dimuat. Default CLI dan ID manual tetap tersedia.") : "");
 }
 
 async function loadAgentModels(agent = selectedAgent) {
@@ -477,8 +545,8 @@ async function loadAgentModels(agent = selectedAgent) {
 function renderDesigner() {
   const select = $("design-agents");
   const options = catalog.agents.filter(agent => agent.id !== "demo");
-  select.replaceChildren(new Option("Nonaktif", ""), ...options.map(agent => {
-    const option = new Option(agent.name + (agent.available ? "" : " (belum terpasang)"), agent.id);
+  select.replaceChildren(new Option(t("Nonaktif"), ""), ...options.map(agent => {
+    const option = new Option(agent.name + (agent.available ? "" : t(" (belum terpasang)")), agent.id);
     option.disabled = !agent.available;
     return option;
   }));
@@ -498,26 +566,28 @@ function renderAgent() {
   }
   const select = $("agents");
   select.replaceChildren(...catalog.agents.filter(agent => hasDemo || agent.id !== "demo").map(agent => {
-    const option = new Option(agent.name + (agent.available ? "" : " (belum terpasang)"), agent.id);
+    const option = new Option(agent.name + (agent.available ? "" : t(" (belum terpasang)")), agent.id);
     option.disabled = !agent.available;
     return option;
   }));
   select.value = selectedAgent ?? "";
   select.disabled = !available.length;
   $("agent-help").textContent = selectedAgent === "demo"
-    ? "Demo bisa dimainkan dari pilihan. Pilih agent CLI untuk aksi bebas atau cerita baru."
-    : selectedAgent === "freebuff" ? "Pilih model lewat /model di terminal Freebuff. Studio menyiapkan prompt dan menerima balasan."
-    : selectedAgent ? "Agent menerima world bible dan state cerita aktif. Pergantian berlaku pada giliran berikutnya."
-    : "Pasang salah satu CLI pencerita di PATH server untuk melanjutkan.";
+    ? t("Demo bisa dimainkan dari pilihan. Pilih agent CLI untuk aksi bebas atau cerita baru.")
+    : selectedAgent === "freebuff" ? t("Pilih model lewat /model di terminal Freebuff. Studio menyiapkan prompt dan menerima balasan.")
+    : selectedAgent ? t("Agent menerima world bible dan state cerita aktif. Pergantian berlaku pada giliran berikutnya.")
+    : t("Pasang salah satu CLI pencerita di PATH server untuk melanjutkan.");
   renderModelPicker();
   loadAgentModels();
   renderDesigner();
   if (!current) return;
   const demoComplete = selectedAgent === "demo" && current.state.turn >= 2;
-  $("agent-note").textContent = demoComplete ? "Demo selesai. Ganti ke agent CLI lewat Studio untuk meneruskan adegan."
-    : selectedAgent === "demo" ? "Mode demo. Untuk menulis aksi sendiri, pilih agent CLI di Studio."
-    : !selectedAgent ? "Pilih agent yang tersedia di Studio." : "";
+  $("agent-note").textContent = demoComplete ? t("Demo selesai. Ganti ke agent CLI lewat Studio untuk meneruskan adegan.")
+    : selectedAgent === "demo" ? t("Mode demo. Untuk menulis aksi sendiri, pilih agent CLI di Studio.")
+    : !selectedAgent ? t("Pilih agent yang tersedia di Studio.") : "";
   actionForm.hidden = !selectedAgent || selectedAgent === "demo" || !!current.pending;
+  undoButton.hidden = !current.canRollback;
+  undoButton.disabled = busy;
   $("choices").querySelectorAll("button").forEach(button => {
     button.disabled = busy || (!button.dataset.cancel && (!selectedAgent || !!demoComplete));
   });
@@ -525,7 +595,7 @@ function renderAgent() {
 
 function renderStoryPicker() {
   const options = catalog.stories.map(story => new Option(story.title, story.id));
-  if (!current) options.unshift(new Option("Pilih cerita", ""));
+  if (!current) options.unshift(new Option(t("Pilih cerita"), ""));
   $("stories").replaceChildren(...options);
   $("stories").value = current?.id ?? "";
 }
@@ -538,8 +608,8 @@ function renderLibraryList() {
     const anchor = node("a", undefined, "library-row");
     anchor.href = storyHref(story.id);
     const label = node("div");
-    const meta = story.turn > 0 ? "Giliran " + story.turn : story.turn === 0 ? "Pembuka" : "State belum terbaca";
-    const updated = story.updatedAt ? " · " + collectionDate.format(new Date(story.updatedAt)) : "";
+    const meta = story.turn > 0 ? t("Giliran {0}", story.turn) : story.turn === 0 ? t("Pembuka") : t("State belum terbaca");
+    const updated = story.updatedAt ? " · " + dateFormats[language()].collection.format(new Date(story.updatedAt)) : "";
     label.append(node("span", story.title, "library-row-title"), node("span", meta + updated, "library-row-detail"));
     const scene = node("div", story.sceneTitle ?? "", "library-row-scene");
     if (story.location) scene.append(node("span", story.location, "library-row-location"));
@@ -550,8 +620,8 @@ function renderLibraryList() {
     return row;
   });
   $("library-list").replaceChildren(...rows);
-  $("library-empty").textContent = matches.length ? "" : query ? "Judul itu belum ada di koleksi." : "Belum ada cerita. Buat cerita untuk mengisi rak.";
-  $("collection-count").textContent = query ? matches.length + " dari " + catalog.stories.length + " cerita" : catalog.stories.length + " cerita";
+  $("library-empty").textContent = matches.length ? "" : query ? t("Judul itu belum ada di koleksi.") : t("Belum ada cerita. Buat cerita untuk mengisi rak.");
+  $("collection-count").textContent = query ? t("{0} dari {1} cerita", matches.length, catalog.stories.length) : t("{0} cerita", catalog.stories.length);
 }
 
 function renderDashboard() {
@@ -562,10 +632,9 @@ function renderDashboard() {
   syncDesignLoading();
   if (notesDialog.open) notesDialog.close();
   $("open-notes").hidden = true;
-  $("drawer-characters").hidden = true;
   $("collection-link").setAttribute("aria-current", "page");
-  document.title = "Rak cerita | Panggung Cerita";
-  catalog.stories.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.title.localeCompare(b.title, "id"));
+  document.title = t("Rak cerita | Panggung Cerita");
+  catalog.stories.sort((a, b) => (b.updatedAt ?? "").localeCompare(a.updatedAt ?? "") || a.title.localeCompare(b.title, language()));
   $("library-index").hidden = !catalog.stories.length;
   const shelfReady = loadBookshelf();
   $("library-search-label").hidden = catalog.stories.length < 3;
@@ -584,6 +653,7 @@ async function loadBookshelf() {
     if ($("dashboard").hidden) return;
     bookshelf ??= createBookshelf({
       storyHref,
+      t,
       loadStory: id => api(storyPath(id)),
       deleteStory: id => api(storyPath(id) + "/delete", {}),
       storyDeleted: async story => {
@@ -594,7 +664,7 @@ async function loadBookshelf() {
           return;
         }
         await renderDashboard();
-        status("library-status", story.title + " sudah dihapus dari rak.");
+        status("library-status", t("{0} sudah dihapus dari rak.", story.title));
         ($(catalog.stories.length && bookshelf ? "shelf-open" : "library-new")).focus({ preventScroll: true });
       },
       showStory: story => {
@@ -613,7 +683,6 @@ async function loadBookshelf() {
 const recoveryDialog = $("recovery-dialog");
 const purgeDialog = $("recovery-purge-dialog");
 const recoveryList = $("recovery-list");
-const recoveryDate = new Intl.DateTimeFormat("id-ID", { dateStyle: "long", timeStyle: "short" });
 let deletedBooks = [];
 let purgeTarget;
 let recoveryBusy = false;
@@ -623,17 +692,17 @@ function renderRecovery() {
   recoveryList.replaceChildren(...deletedBooks.map(book => {
     const row = node("li", undefined, "recovery-row");
     const details = node("div");
-    const expires = node("time", "Dihapus otomatis " + recoveryDate.format(new Date(book.expiresAt)));
+    const expires = node("time", t("Dihapus otomatis {0}", dateFormats[language()].recovery.format(new Date(book.expiresAt))));
     expires.dateTime = book.expiresAt;
     details.append(node("h2", book.title), expires);
     const actions = node("div", undefined, "recovery-actions");
-    const restore = node("button", "Pulihkan");
+    const restore = node("button", t("Pulihkan"));
     restore.type = "button";
-    restore.setAttribute("aria-label", "Pulihkan " + book.title);
+    restore.setAttribute("aria-label", t("Pulihkan {0}", book.title));
     restore.addEventListener("click", () => changeRecovery(book, "restore"));
-    const purge = node("button", "Hapus permanen", "recovery-remove");
+    const purge = node("button", t("Hapus permanen"), "recovery-remove");
     purge.type = "button";
-    purge.setAttribute("aria-label", "Hapus permanen " + book.title);
+    purge.setAttribute("aria-label", t("Hapus permanen {0}", book.title));
     purge.setAttribute("aria-haspopup", "dialog");
     purge.setAttribute("aria-controls", purgeDialog.id);
     purge.addEventListener("click", () => {
@@ -651,14 +720,14 @@ function renderRecovery() {
 $("library-recovery").addEventListener("click", async () => {
   const request = ++recoveryFetch;
   recoveryList.replaceChildren();
-  status("recovery-status", "Memuat buku…");
+  status("recovery-status", t("Memuat buku…"));
   recoveryDialog.showModal();
   try {
     const { stories } = await api("/api/recovery");
     if (request !== recoveryFetch || !recoveryDialog.open) return;
     deletedBooks = stories;
     renderRecovery();
-    status("recovery-status", stories.length ? "" : "Folder pemulihan kosong.");
+    status("recovery-status", stories.length ? "" : t("Folder pemulihan kosong."));
   } catch (error) {
     if (request === recoveryFetch) status("recovery-status", error.message, true);
   }
@@ -671,7 +740,7 @@ async function changeRecovery(book, action) {
   const target = restore ? "recovery-status" : "recovery-purge-status";
   const activeControls = [...recoveryDialog.querySelectorAll("button"), ...purgeDialog.querySelectorAll("button")];
   for (const button of activeControls) button.disabled = true;
-  status(target, restore ? "Memulihkan buku…" : "Menghapus permanen…");
+  status(target, restore ? t("Memulihkan buku…") : t("Menghapus permanen…"));
   try {
     const result = await api("/api/recovery/" + encodeURIComponent(book.id) + "/" + action, {});
     if (restore) {
@@ -685,8 +754,8 @@ async function changeRecovery(book, action) {
     }
     deletedBooks = deletedBooks.filter(entry => entry.id !== book.id);
     renderRecovery();
-    const message = book.title + (restore ? " kembali ke rak." : " sudah dihapus permanen.");
-    status("recovery-status", deletedBooks.length ? message : message + " Folder pemulihan kosong.");
+    const message = t(restore ? "{0} kembali ke rak." : "{0} sudah dihapus permanen.", book.title);
+    status("recovery-status", deletedBooks.length ? message : message + " " + t("Folder pemulihan kosong."));
     $("recovery-title").focus();
   } catch (error) {
     status(target, error.message, true);
@@ -707,38 +776,6 @@ $("recovery-purge-form").addEventListener("submit", event => {
   if (purgeTarget) changeRecovery(purgeTarget, "purge");
 });
 
-function clearPreview() {
-  if (previewURL) URL.revokeObjectURL(previewURL);
-  previewURL = undefined;
-  $("portrait-preview").replaceChildren();
-}
-
-function renderGallery() {
-  const gallery = $("gallery");
-  const names = [...new Set([...current.state.characters, ...Object.keys(current.images)])];
-  gallery.replaceChildren();
-  for (const name of names) {
-    const file = Object.hasOwn(current.images, name) && current.images[name];
-    const row = node("figure");
-    if (file) {
-      const img = picture(imagePath(current.id, file), name, 64, 72);
-      const link = node("a");
-      link.href = img.src;
-      link.target = "_blank";
-      link.rel = "noopener";
-      link.append(img);
-      row.append(link);
-      img.addEventListener("error", () => {
-        link.remove();
-        row.lastChild.textContent = name + " · Gambar tidak bisa dibuka";
-      });
-    }
-    row.append(node("figcaption", file ? name : name + " · Belum ada gambar"));
-    gallery.append(row);
-  }
-  $("characters").replaceChildren(...names.map(name => new Option(name)));
-}
-
 function render(showRecap = false) {
   const { id, title, scene, pending, state } = current;
   document.title = title + " | Panggung Cerita";
@@ -746,18 +783,22 @@ function render(showRecap = false) {
   syncDesignLoading();
   $("story-title").textContent = title;
   $("scene-title").textContent = scene.title;
-  $("scene-meta").textContent = scene.location + " · Giliran " + state.turn;
+  $("scene-meta").textContent = scene.location + " · " + t("Giliran {0}", state.turn);
+  for (const key of ["story-title", "scene-title", "beats", "confirm-copy"]) {
+    $(key).lang = storyLanguage();
+  }
   renderPanels();
   renderState(showRecap);
 
   const choices = $("choices");
+  choices.lang = pending ? language() : storyLanguage();
   const confirmation = $("confirm-copy");
-  $("decision").textContent = pending ? "Teruskan aksi ini?" : "Mau ngapain?";
+  $("decision").textContent = pending ? t("Teruskan aksi ini?") : t("Mau ngapain?");
   confirmation.hidden = !pending;
   confirmation.textContent = pending?.message ?? "";
   choices.replaceChildren();
   if (pending) {
-    for (const [label, confirm] of [["Teruskan", true], ["Kembali", false]]) {
+    for (const [label, confirm] of [[t("Teruskan"), true], [t("Kembali"), false]]) {
       const button = node("button", label, confirm ? "primary choice" : "choice");
       button.type = "button";
       if (!confirm) button.dataset.cancel = "true";
@@ -778,14 +819,13 @@ function render(showRecap = false) {
   }
   renderStoryPicker();
   renderAgent();
-  renderGallery();
 }
 
 function busyControls(active) {
   busy = active;
   for (const control of [
     $("stories"), $("library-new"), $("studio-new"), $("creator-close"),
-    ...createForm.elements, ...uploadForm.elements, ...actionForm.elements, ...freebuffForm.elements
+    ...createForm.elements, ...actionForm.elements, ...freebuffForm.elements
   ]) control.disabled = active;
   renderAgent();
 }
@@ -810,11 +850,8 @@ function openStory(story, resume) {
   localStorage.setItem("story-id", story.id);
   $("dashboard").hidden = true;
   $("open-notes").hidden = false;
-  $("drawer-characters").hidden = false;
   $("collection-link").removeAttribute("aria-current");
   actionForm.reset();
-  uploadForm.reset();
-  clearPreview();
   status("turn-status");
   status("design-status");
   render(resume);
@@ -824,12 +861,26 @@ function openStory(story, resume) {
 }
 
 async function advance(action) {
-  await work("turn-status", action.confirm === false ? "Membatalkan aksi…" : "Menulis kelanjutan…", async () => {
+  await work("turn-status", action.confirm === false ? t("Membatalkan aksi…") : t("Menulis kelanjutan…"), async () => {
     await submitAgentRequest(storyPath(current.id) + "/turn", {
       agent: selectedAgent, model: selectedModel(), revision: current.revision, ...action
     });
   });
 }
+
+undoButton.addEventListener("click", () => {
+  undoTarget = current;
+  undoDialog.showModal();
+});
+undoDialog.addEventListener("close", async () => {
+  const undo = undoDialog.returnValue === "undo";
+  undoDialog.returnValue = "";
+  const target = undoTarget;
+  undoTarget = undefined;
+  if (!undo || !target?.canRollback || current !== target) return;
+  await work("turn-status", t("Mengembalikan pilihan…"), () =>
+    submitAgentRequest(storyPath(target.id) + "/rollback", { revision: target.revision }));
+});
 
 let designJob;
 let designLoading;
@@ -863,7 +914,7 @@ async function applyDesign(id, agent, result) {
   const swap = () => {
     current.design = result.design;
     renderPanels();
-    if (typeof result.design.html !== "string") status("design-status", "Visual adegan siap.");
+    if (typeof result.design.html !== "string") status("design-status", t("Visual adegan siap."));
   };
   const veil = $("design-transition");
   if (matchMedia("(prefers-reduced-motion: reduce)").matches || typeof veil.animate !== "function") {
@@ -904,7 +955,7 @@ async function requestDesign(force = false) {
   const agent = designAgent;
   if (!story || !agent || (!force && (agent === "freebuff" || story.design))) return;
   if (agent === "freebuff" && (busy || freebuffJob)) {
-    status("design-status", "Selesaikan permintaan Freebuff yang sedang terbuka dulu.");
+    status("design-status", t("Selesaikan permintaan Freebuff yang sedang terbuka dulu."));
     return;
   }
   if (designJob) {
@@ -914,7 +965,7 @@ async function requestDesign(force = false) {
   }
   const path = storyPath(story.id) + "/design";
   const payload = { agent, model: selectedModel(agent, "design-"), sceneKey: story.sceneKey, force };
-  status("design-status", "Menyiapkan visual adegan…");
+  status("design-status", t("Menyiapkan visual adegan…"));
   designJob = (async () => {
     const stopLoading = agent === "freebuff" ? undefined : beginDesignLoading(story.id, story.sceneKey, agent);
     try {
@@ -966,15 +1017,15 @@ async function replaceScene(update) {
   }
 }
 
-async function submitAgentRequest(path, payload) {
+async function submitAgentRequest(path, payload, locale = language()) {
   const page = location.search;
   const stopLoading = current && path === storyPath(current.id) + "/design" && payload.freebuffResponse !== undefined
     ? beginDesignLoading(current.id, payload.sceneKey, payload.agent) : undefined;
-  const result = await api(path, payload).finally(() => stopLoading?.());
+  const result = await api(path, payload, locale).finally(() => stopLoading?.());
   if (location.search !== page) return;
   if ("prompt" in result) {
     clearFreebuffJob();
-    freebuffJob = { path, payload };
+    freebuffJob = { path, payload, locale };
     $("freebuff-prompt").value = result.prompt;
     $("freebuff-step").hidden = false;
     status("drawer-status");
@@ -1013,19 +1064,20 @@ async function submitAgentRequest(path, payload) {
     actionForm.reset();
     if (result.command === "recap") {
       const { lastBeat, threads, state, now } = result.recap;
-      status("turn-status", ["Kejadian terakhir: " + lastBeat,
-        "Urusan terbuka: " + (threads.join(" · ") || "—"), state, "Sekarang: " + now].join("\n"));
+      status("turn-status", [t("Kejadian terakhir: {0}", lastBeat),
+        t("Urusan terbuka: {0}", threads.join(" · ") || "—"), state, t("Sekarang: {0}", now)].join("\n"));
     } else {
-      status("turn-status", result.command === "ooc" ? "Catatan OOC: " + result.ooc : result.status);
+      status("turn-status", result.command === "ooc" ? t("Catatan OOC: {0}", result.ooc) : result.status);
     }
     return;
   }
   const advanced = result.state.turn > current.state.turn;
+  const rolledBack = result.state.turn < current.state.turn;
   const update = () => {
     if (location.search !== page) return;
     current = result;
     actionForm.reset();
-    status("turn-status");
+    status("turn-status", rolledBack ? t("Pilihan sebelumnya dipulihkan.") : "");
     render();
     if (!drawer.open && !notesDialog.open) {
       if (advanced) {
@@ -1036,15 +1088,88 @@ async function submitAgentRequest(path, payload) {
       }
     }
   };
-  if (advanced) {
+  if (advanced || rolledBack) {
     await replaceScene(update);
-    void requestDesign();
+    if (advanced) void requestDesign();
   } else update();
 }
 
 const drawerTrigger = $("open-drawer");
+const limitSelect = $("limit-agent");
+const limitButton = $("check-limit");
+
+function renderLimitSource() {
+  const agent = limitSelect.value;
+  const source = limitSources[agent];
+  limitButton.hidden = !source?.live;
+  if (!source) return;
+  $("limit-help").textContent = t(source.help);
+  $("limit-source").replaceChildren(...(source.command ? [node("code", source.command)] : []), ...source.links.map(([name, url]) => {
+    const link = node("a", t(name));
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    return link;
+  }));
+  renderLimits();
+}
+
+function renderLimits() {
+  const agent = limitSelect.value;
+  const source = limitSources[agent];
+  const available = catalog.agents.find(item => item.id === agent)?.available;
+  const result = limitResults.get(language() + ":" + agent);
+  limitButton.disabled = !available;
+  limitButton.setAttribute("aria-disabled", String(!!result?.loading || !available));
+  limitButton.textContent = result?.groups?.length ? t("Cek lagi") : t("Cek limit");
+  status("limit-status", result?.loading ? t("Mengecek limit…") :
+    result?.groups?.length ? t("Dicek {0}", dateFormats[language()].limit.format(new Date(result.checkedAt))) :
+    result?.error ? t("Limit belum bisa dibaca. Cek di sumber resmi.") :
+    source.live && !available ? t("CLI belum terpasang di server.") : "", !!result?.error);
+  $("limit-results").replaceChildren(...(result?.groups ?? []).map(group => {
+    const section = node("section", undefined, "limit-group");
+    const list = node("dl");
+    for (const limit of group.limits) {
+      const row = node("div", undefined, "limit-row");
+      const value = node("dd", limit.value);
+      if (limit.resetsAt) {
+        const reset = node("time", "Reset " + dateFormats[language()].limit.format(new Date(limit.resetsAt)), "limit-reset");
+        reset.dateTime = limit.resetsAt;
+        value.append(reset);
+      }
+      row.append(node("dt", limit.label), value);
+      list.append(row);
+    }
+    section.append(node("h4", group.name), list);
+    return section;
+  }));
+}
+
+limitSelect.addEventListener("change", renderLimitSource);
+limitButton.addEventListener("click", async () => {
+  const agent = limitSelect.value;
+  const locale = language();
+  const key = locale + ":" + agent;
+  if (limitResults.get(key)?.loading) return;
+  limitResults.set(key, { loading: true });
+  renderLimits();
+  try {
+    const result = await api("/api/agents/" + encodeURIComponent(agent) + "/limits", undefined, locale);
+    limitResults.set(key, result.groups.length ? result : { error: true });
+  } catch {
+    limitResults.set(key, { error: true });
+  }
+  if (limitSelect.value === agent && language() === locale) renderLimits();
+});
+
 function openDrawer() {
   if (!catalog) return;
+  const limitsAgent = limitSelect.value;
+  const agents = catalog.agents.filter(agent => Object.hasOwn(limitSources, agent.id));
+  limitSelect.replaceChildren(...agents.map(agent => new Option(agent.name, agent.id)));
+  limitSelect.value = limitsAgent || (agents.some(agent => agent.id === selectedAgent)
+    ? selectedAgent : agents.find(agent => agent.available && limitSources[agent.id].live)?.id ?? agents[0]?.id ?? "");
+  renderLimitSource();
   drawer.showModal();
   drawerTrigger.setAttribute("aria-expanded", "true");
   for (const agent of [selectedAgent, designAgent]) {
@@ -1062,7 +1187,7 @@ function openCreator() {
   const available = catalog.agents.filter(agent => agent.available && agent.id !== "demo");
   select.replaceChildren(...(available.length
     ? available.map(agent => new Option(agent.name, agent.id))
-    : [new Option("Belum ada CLI terpasang", "")]));
+    : [new Option(t("Belum ada CLI terpasang"), "")]));
   select.value = available.some(agent => agent.id === selectedAgent) ? selectedAgent : available[0]?.id ?? "";
   creatorMode = undefined;
   creatorIndex = 0;
@@ -1097,15 +1222,15 @@ function renderCreator(direction = 0) {
     return;
   }
   const fields = $("creator-fields");
-  const question = node("h3", !guided ? "Tempel prompt cerita"
-    : last ? "Pilih gaya main" : "Mau cerita tentang apa?");
+  const question = node("h3", !guided ? t("Tempel prompt cerita")
+    : last ? t("Pilih gaya main") : t("Mau cerita tentang apa?"));
   question.tabIndex = -1;
   fields.replaceChildren(question);
 
   if (guided && last) {
     const explicit = promptSettings(creatorDraft.premise);
     const note = node("div", undefined, "creator-note");
-    note.append(...creatorTextField("protagonistNote", "Nama atau peran (opsional)", 500));
+    note.append(...creatorTextField("protagonistNote", t("Nama atau peran (opsional)"), 500));
     const syncNote = () => {
       note.hidden = (explicit.protagonist ?? creatorDraft.protagonist) !== "bikin-sendiri";
     };
@@ -1114,7 +1239,7 @@ function renderCreator(direction = 0) {
       if (explicit[key]) continue;
       const [legend, ...labels] = briefLabels[key];
       const group = node("fieldset");
-      group.append(node("legend", legend));
+      group.append(node("legend", t(legend)));
       const cards = node("div", undefined, "creator-cards");
       for (const [index, value] of values.entries()) {
         const radio = node("input");
@@ -1129,7 +1254,7 @@ function renderCreator(direction = 0) {
         });
         const label = node("label");
         label.htmlFor = radio.id;
-        label.append(radio, node("span", labels[index]));
+        label.append(radio, node("span", t(labels[index])));
         cards.append(label);
       }
       group.append(cards);
@@ -1138,22 +1263,22 @@ function renderCreator(direction = 0) {
     }
     if (explicit.protagonist === "bikin-sendiri") options.append(note);
     syncNote();
-    fields.append(options, ...creatorTextField("title", "Judul (opsional)", 100));
+    fields.append(options, ...creatorTextField("title", t("Judul (opsional)"), 100));
   } else {
-    const hint = node("p", guided ? "Kasih genre atau premis. Satu kalimat cukup."
-      : "Lu bisa tempel premis, aturan dunia, dan karakter. Pengaturan eksplisit seperti tone: gelap atau rating: pg13 dipakai.", "creator-help");
+    const hint = node("p", guided ? t("Kasih genre atau premis. Satu kalimat cukup.")
+      : t("Lu bisa tempel premis, aturan dunia, dan karakter. Pengaturan eksplisit seperti tone: gelap atau rating: pg13 dipakai."), "creator-help");
     hint.id = "creator-help";
-    const [label, field] = creatorTextField(guided ? "premise" : "prompt", guided ? "Premis" : "Prompt cerita", 32000, guided ? 4 : 9);
+    const [label, field] = creatorTextField(guided ? "premise" : "prompt", guided ? t("Premis") : t("Prompt cerita"), 32000, guided ? 4 : 9);
     field.required = true;
     field.setAttribute("aria-describedby", hint.id);
     fields.append(hint, label, field);
     if (guided) {
       const starters = node("div", undefined, "creator-suggestions");
       for (const [name, example] of premiseStarters) {
-        const button = node("button", name);
+        const button = node("button", t(name));
         button.type = "button";
         button.addEventListener("click", () => {
-          field.value = example;
+          field.value = t(example);
           field.dispatchEvent(new Event("input"));
           field.focus();
         });
@@ -1169,12 +1294,12 @@ function renderCreator(direction = 0) {
     renderModelPicker("creator-");
     void loadAgentModels(modelAgent("creator-"));
   }
-  $("creator-next").textContent = last ? "Mulai" : "Lanjut";
+  $("creator-next").textContent = last ? t("Mulai") : t("Lanjut");
   $("creator-progress").hidden = !guided;
   const meter = $("creator-meter");
   meter.max = 2;
   const next = creatorIndex + 1;
-  $("creator-step-label").textContent = next + " dari 2";
+  $("creator-step-label").textContent = t("{0} dari 2", next);
   question.focus({ preventScroll: true });
   creatorDialog.scrollTop = 0;
   const gsap = window.gsap;
@@ -1209,11 +1334,11 @@ async function copyFreebuffPrompt() {
   const field = $("freebuff-prompt");
   try {
     await navigator.clipboard.writeText(field.value);
-    status("freebuff-copy-status", "Prompt disalin.");
+    status("freebuff-copy-status", t("Prompt disalin."));
   } catch {
     field.focus();
     field.select();
-    status("freebuff-copy-status", "Salin teks yang sudah dipilih.", true);
+    status("freebuff-copy-status", t("Salin teks yang sudah dipilih."), true);
   }
 }
 if ("CommandEvent" in window) {
@@ -1230,18 +1355,27 @@ $("freebuff-cancel").addEventListener("click", () => {
 freebuffForm.addEventListener("submit", async event => {
   event.preventDefault();
   if (!freebuffJob) return;
-  const { path, payload } = freebuffJob;
+  const { path, payload, locale } = freebuffJob;
   const freebuffResponse = $("freebuff-response").value;
-  await work("freebuff-status", "Memvalidasi balasan…", () => submitAgentRequest(path, { ...payload, freebuffResponse }));
+  await work("freebuff-status", t("Memvalidasi balasan…"), () => submitAgentRequest(path, { ...payload, freebuffResponse }, locale));
 });
 drawer.addEventListener("close", () => {
   drawerTrigger.setAttribute("aria-expanded", "false");
+});
+$("app-language").addEventListener("change", event => {
+  const locale = event.target.value;
+  localStorage.setItem("panggung-language", locale);
+  applyLanguage(locale);
+  status("drawer-status");
+  renderLimitSource();
+  if (current) render(!$("recap").hidden);
+  else if (catalog) void renderDashboard();
 });
 $("agents").addEventListener("change", event => {
   selectedAgent = event.target.value;
   localStorage.setItem("story-agent", selectedAgent);
   renderAgent();
-  status("drawer-status", currentAgent().name + " dipilih untuk giliran berikutnya.");
+  status("drawer-status", t("{0} dipilih untuk giliran berikutnya.", currentAgent().name));
 });
 $("creator-agent").addEventListener("change", () => {
   renderModelPicker("creator-");
@@ -1290,7 +1424,7 @@ createForm.addEventListener("submit", async event => {
   const guided = creatorMode === "guided";
   const field = createForm.elements.namedItem(guided ? "premise" : "prompt");
   if (field && !field.value.trim()) {
-    field.setCustomValidity("Isi premis dulu.");
+    field.setCustomValidity(t("Isi premis dulu."));
     field.reportValidity();
     return;
   }
@@ -1315,39 +1449,8 @@ createForm.addEventListener("submit", async event => {
     title: guided ? creatorDraft.title?.trim() || undefined : undefined,
     premise, brief, agent: selectedAgent, model: selectedModel()
   };
-  await work("creator-status", "Menulis dunia dan pembuka…", () => submitAgentRequest("/api/stories", payload));
+  await work("creator-status", t("Menulis dunia dan pembuka…"), () => submitAgentRequest("/api/stories", payload));
 });
-$("portrait").addEventListener("change", () => {
-  clearPreview();
-  const file = $("portrait").files[0];
-  if (!file) return;
-  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type) || file.size > 8 * 1024 * 1024) {
-    status("drawer-status", "Pilih PNG, JPEG, atau WebP hingga 8 MB.", true);
-    $("portrait").value = "";
-    return;
-  }
-  previewURL = URL.createObjectURL(file);
-  const image = picture(previewURL, $("character").value || "karakter dari file lokal", 112, 128);
-  image.addEventListener("error", () => {
-    status("drawer-status", "File lokal tidak bisa dibuka sebagai gambar.", true);
-    $("portrait").value = "";
-    clearPreview();
-  });
-  $("portrait-preview").append(image);
-});
-uploadForm.addEventListener("submit", async event => {
-  event.preventDefault();
-  const form = new FormData(uploadForm);
-  await work("drawer-status", "Menyimpan gambar…", async () => {
-    current.images = await api(storyPath(current.id) + "/characters", form);
-    uploadForm.reset();
-    clearPreview();
-    renderGallery();
-    renderPanels();
-    status("drawer-status", "Gambar karakter tersimpan.");
-  });
-});
-
 async function loadPage() {
   const page = location.search;
   try {

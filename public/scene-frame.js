@@ -1,5 +1,5 @@
 (() => {
-  const htmlTags = new Set("main section article aside header footer div figure figcaption span story-beat".split(" "));
+  const htmlTags = new Set("main section article aside header footer div figure figcaption blockquote span story-beat".split(" "));
   const svgTags = new Set("svg g path circle ellipse polygon polyline rect line defs linearGradient radialGradient stop clipPath".split(" "));
   const svgAttributes = new Set("viewBox width height preserveAspectRatio d x y cx cy r rx ry x1 y1 x2 y2 points fill fill-opacity fill-rule stroke stroke-width stroke-linecap stroke-linejoin stroke-opacity opacity transform offset stop-color stop-opacity gradientUnits gradientTransform clip-path".split(" "));
   const motionAttributes = new Set("data-reveal data-from-x data-from-y data-from-opacity data-duration data-delay data-ease data-stagger".split(" "));
@@ -83,7 +83,7 @@
     if (event.source !== parent || event.origin !== location.origin || event.data?.type !== "scene-design" || !event.ports[0]) return;
     removeEventListener("message", start);
     const port = event.ports[0];
-    const { design, beats, palette, viewport } = event.data;
+    const { design, beats, palette, viewport, language } = event.data;
     const layout = document.querySelector("main");
     const template = document.createElement("template");
     template.innerHTML = design.html;
@@ -105,6 +105,7 @@
     for (const item of design.highlights ?? []) highlightPhrase(slots[item.beat], item);
 
     const root = document.documentElement;
+    root.lang = language === "en" || language === "id" ? language : "";
     for (const [name, value] of Object.entries(palette)) root.style.setProperty(name, value);
     const sizeViewport = height => root.style.setProperty("--scene-vh", height / 100 + "px");
     sizeViewport(viewport);

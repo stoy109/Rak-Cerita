@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "bun:test";
 import { initial } from "./example";
-import { bibleHeadings, buildRecap, defaultBrief, storySettings } from "./story";
+import { bibleHeadings, buildRecap, defaultBrief, englishBibleHeadings, storySettings } from "./story";
 
 const openingProse = "Di bengkel, sekrup-sekrup bergetar.\n\nBunyi itu berhenti begitu pintu ditutup. "
   + "Di atas meja, sebuah surat licin meluncur sendiri ke arah tungku. Nara menahan ujungnya dengan tang, "
@@ -58,7 +58,7 @@ test("rekap memuat empat bagian dan seluruh kelompok state", () => {
   assert.ok(recap.now.includes(scene.location));
 });
 
-test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () => {
+test("pindah agent, simpan hot state, konfirmasi, dan cek limit", async () => {
   const dir = await mkdtemp(join(tmpdir(), "panggung-test-"));
   const bin = join(dir, "bin");
   await mkdir(bin);
@@ -73,7 +73,34 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
   const driver = `#!${process.execPath}
     const agent = process.argv[1].split("/").at(-1);
     if (process.argv.includes("app-server")) {
-      console.log(JSON.stringify({ id: 2, result: { data: [{ model: "gpt-uji", displayName: "GPT Uji" }] } }));
+      const { createInterface } = await import("node:readline");
+      for await (const line of createInterface({ input: process.stdin })) {
+        const request = JSON.parse(line);
+        if (request.id !== 2) continue;
+        const weekly = { usedPercent: 42, windowDurationMins: 10080, resetsAt: 1900000000 };
+        const result = request.method === "account/rateLimits/read" ? {
+          accountId: "not-for-the-browser",
+          rateLimits: { primary: weekly },
+          rateLimitsByLimitId: {
+            codex: { primary: weekly, secondary: null },
+            lighter: { limitName: "Model ringan", primary: { usedPercent: 0, windowDurationMins: 300 } }
+          }
+        } : { data: [{ model: "gpt-uji", displayName: "GPT Uji" }] };
+        console.log(JSON.stringify({ id: 2, result }));
+        process.exit(0);
+      }
+    }
+    if (agent === "agy" && process.argv.includes("usage")) {
+      console.log(JSON.stringify({ status: "SUCCESS",
+        response: "Gemini Models\tRequests Remaining\t8\t2030-01-01T09:00:00Z",
+        command: { name: "usage", data: { groups: [{
+          name: "Gemini Models", buckets: [
+            { name: "Weekly Limit Remaining", window: "weekly", remaining_fraction: 0, reset_time: "2030-01-01T09:00:00Z" },
+            { name: "Five Hour Limit Remaining", remaining_fraction: 1, reset_time: "1970-01-01T00:00:00Z" },
+            { name: "Requests Remaining" }
+          ]
+        }] } }
+      }));
       process.exit(0);
     }
     if (process.argv.includes("models")) {
@@ -84,12 +111,18 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
     const input = agent === "agy" ? JSON.parse(stdin).message.content : stdin;
     const earlier = input.split("Jawaban langkah sebelumnya (JSON): ").at(1);
     const designInput = input.split("Adegan kanon (JSON):\\n").at(1);
-    const compact = !earlier && !designInput && !input.includes("Input cerita (JSON):\\n");
-    const context = earlier || designInput ? {} : JSON.parse(input.split("Input cerita (JSON):\\n").at(-1));
+    const storyMarker = input.includes("Story input (JSON):\\n") ? "Story input (JSON):\\n" : "Input cerita (JSON):\\n";
+    const compact = !earlier && !designInput && !input.includes(storyMarker);
+    const proseStyle = input.includes("Gaya prosa.") ? "id" : input.includes("Prose style.") ? "en" : undefined;
+    const context = earlier || designInput ? {} : JSON.parse(compact && proseStyle
+      ? input.split("\\n\\n").at(-1) : input.split(storyMarker).at(-1));
     const draft = context.mode === "new" ? ${JSON.stringify(openingFixture)} : ${JSON.stringify(fixture)};
     const repair = input.includes("Validasi gagal:");
     await (await import("node:fs/promises")).appendFile(${JSON.stringify(calls)},
-      JSON.stringify({ mode: context.mode, premise: context.premise, repair, brief: context.brief, settings: context.settings }) + "\\n");
+      JSON.stringify({ mode: context.mode, premise: context.premise, repair, brief: context.brief,
+        settings: context.settings, proseStyle, compact, scene: context.current_scene,
+        premiseGuidance: input.includes("Premis dan prolog pemain"),
+        hasCanon: Boolean(context.world_bible && context.state && context.recent_turns?.length) }) + "\\n");
     if (context.mode === "new") {
       if (context.premise === "Tanpa faksi" || (context.premise === "Perbaiki faksi" && !repair)) {
         draft.bible = draft.bible.replace("## Faksi", "## Kelompok");
@@ -108,7 +141,8 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
       : flagIndex >= 0 ? process.argv[flagIndex + 1] : undefined;
     const id = resume ?? crypto.randomUUID();
     if (!earlier && !designInput && (compact !== Boolean(resume) ||
-        (compact ? Object.keys(context).some(key=>!["action","confirmed","settings","target_words"].includes(key))
+        (compact ? Object.keys(context).some(key=>!["action","confirmed","settings","target_words","current_scene"].includes(key))
+          || Boolean(context.current_scene) !== Boolean(proseStyle)
           || !context.action || context.target_words?.join("-") !== "200-400"
           : !input.includes("Panduan test")))) process.exit(2);
     if (designInput && (input.includes("Panduan visual test") === Boolean(resume) || input.includes("Panduan test") ||
@@ -134,6 +168,9 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
     }
     if (context.mode === "turn" || compact) {
       if (context.action === "format rusak") { console.log("oops"); process.exit(0); }
+      if (context.action === "Catat pintu ketiga") {
+        draft.state.flags = Array.from({ length: 35 }, (_, index) => "Fakta " + (index + 1));
+      }
       if (context.action === "Pulihkan sesi" && resume) { console.error("No session found with id " + resume); process.exit(1); }
       if (context.action === "langkah berisiko" &&
           (!context.world_bible.includes("Fakta rahasia") || !context.state.includes("Giliran 1")
@@ -188,12 +225,12 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
     const origin = new TextDecoder().decode(value).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0];
     assert.ok(origin);
     const story = "/api/stories/peron-nol";
-    async function request(path: string, data?: object, expected = 200) {
-      const isForm = data instanceof FormData;
-      const options = data === undefined ? {} : {
+    async function request(path: string, data?: object, expected = 200, language = "id") {
+      const headers = { "accept-language": language };
+      const options = data === undefined ? { headers } : {
         method: "POST",
-        headers: isForm ? { origin: origin! } : { origin: origin!, "content-type": "application/json" },
-        body: isForm ? data : JSON.stringify(data)
+        headers: { ...headers, origin: origin!, "content-type": "application/json" },
+        body: JSON.stringify(data)
       };
       const response = await fetch(origin + path, options);
       const body = await response.json();
@@ -221,6 +258,18 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
     for (const [agent, id] of Object.entries({ codex: "gpt-uji", agy: "gemini-uji", opencode: "provider/uji", cursor: "cursor-uji" })) {
       assert.equal((await request("/api/agents/" + agent + "/models")).models[0].id, id);
     }
+    const codexUsage = await fetch(origin + "/api/agents/codex/limits");
+    assert.equal(codexUsage.headers.get("cache-control"), "no-store");
+    assert.deepEqual((await codexUsage.json()).groups, [
+      { name: "Codex", limits: [{ label: "7 hari", value: "42% terpakai", resetsAt: new Date(1900000000 * 1000).toISOString() }] },
+      { name: "Model ringan", limits: [{ label: "5 jam", value: "0% terpakai" }] }
+    ]);
+    assert.deepEqual((await request("/api/agents/agy/limits")).groups, [{ name: "Gemini Models", limits: [
+      { label: "Mingguan", value: "0% tersisa", resetsAt: "2030-01-01T09:00:00.000Z" },
+      { label: "5 jam", value: "100% tersisa" },
+      { label: "Requests Remaining", value: "8 tersisa" }
+    ] }]);
+    await request("/api/agents/opencode/limits", undefined, 404);
     const recommendationPath = "/api/story-recommendations";
     const recommendation = { agent: "codex", model: "gpt-uji", step: "premise", answers: "Dunia\nKota Bawah Laut" };
     assert.deepEqual(await request(recommendationPath, recommendation), { suggestion: "Kurir surat di Kota Bawah Laut" });
@@ -232,7 +281,66 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
       ...manualRecommendation, freebuffResponse: JSON.stringify({ suggestion: "Surat dari Palung" })
     }), { suggestion: "Surat dari Palung" });
     assert.equal((await request("/api/stories")).stories.length, 1);
-    const advanced = await request(story + "/turn", { agent: "demo", choice: 2, revision: opening.revision });
+    const englishOpening = { agent: "freebuff", title: "Test Shop", premise: "A mysterious letter. Tone: dark. Rating: adult." };
+    const openingPrompt = (await request("/api/stories", englishOpening, 202, "en")).prompt;
+    assert.match(openingPrompt, /You are the GM of an interactive story/);
+    assert.doesNotMatch(openingPrompt, /The player's premise and prologue/);
+    assert.match(openingPrompt, /## World Rules & Cost of Power/);
+    assert.doesNotMatch(openingPrompt, /Jadilah GM|## Aturan Dunia/);
+    assert.equal(JSON.parse(openingPrompt.split("Story input (JSON):\n").at(-1)!).brief.tone, "gelap");
+    const englishFixture = forgeFixture("Test Shop");
+    const unlocalized = { ...englishOpening, freebuffResponse: JSON.stringify(englishFixture) };
+    assert.match((await request("/api/stories", unlocalized, 422, "en")).error, /missing the heading ## Settings/);
+    for (const [index, heading] of bibleHeadings.entries()) {
+      englishFixture.bible = englishFixture.bible!.replace("## " + heading, "## " + englishBibleHeadings[index]);
+    }
+    const englishStory = await request("/api/stories", {
+      ...englishOpening, freebuffResponse: JSON.stringify(englishFixture)
+    }, 201, "en");
+    assert.equal(englishStory.state.settings.language, "en");
+    assert.equal(englishStory.state.settings.rating, "dewasa");
+    const englishTurnPath = "/api/stories/" + englishStory.id + "/turn";
+    const idPrompt = (await request(englishTurnPath, {
+      agent: "freebuff", text: "Buka surat", revision: englishStory.revision
+    }, 202)).prompt;
+    assert.match(idPrompt, /Jadilah GM/);
+    assert.equal(JSON.parse(idPrompt.split("Input cerita (JSON):\n").at(-1)!).settings.language, "en");
+    const englishDesign = (await request("/api/stories/" + englishStory.id + "/design", {
+      agent: "freebuff", sceneKey: englishStory.sceneKey
+    }, 202, "en")).prompt;
+    assert.match(englishDesign, /Current output contract/);
+    assert.match(englishDesign, /Canonical scene \(JSON\):/);
+    const englishAction = { agent: "codex", text: "Open the letter", revision: englishStory.revision };
+    const englishNext = await request(englishTurnPath, englishAction, 200, "en");
+    assert.equal(englishNext.state.settings.language, "en");
+    const englishSave = Bun.file(join(dir, "stories", englishStory.id, "current_scene.md"));
+    const readEnglishSession = async () => JSON.parse((await englishSave.text()).split("\n```json\n").at(-1)!.split("\n```")[0]!).session;
+    const sessionInEnglish = await readEnglishSession();
+    assert.equal(sessionInEnglish.promptLanguage, "en");
+    const stillEnglish = await request(englishTurnPath, { ...englishAction, revision: englishNext.revision }, 200, "en");
+    assert.equal((await readEnglishSession()).id, sessionInEnglish.id);
+    const indonesianPrompt = await request(englishTurnPath, { ...englishAction, revision: stillEnglish.revision });
+    assert.notEqual((await readEnglishSession()).id, sessionInEnglish.id);
+    assert.equal(indonesianPrompt.state.settings.language, "en");
+    const undoPath = story + "/rollback";
+    assert.equal(opening.canRollback, false);
+    await request(undoPath, { revision: opening.revision }, 409);
+    const firstAdvance = await request(story + "/turn", { agent: "demo", choice: 0, revision: opening.revision });
+    assert.equal(firstAdvance.canRollback, true);
+    const rewound = await request(undoPath, { revision: firstAdvance.revision });
+    assert.deepEqual(rewound.state, opening.state);
+    assert.deepEqual(rewound.scene, opening.scene);
+    assert.equal(rewound.canRollback, false);
+    assert.equal(await Bun.file(join(logs, "000001.md")).exists(), false);
+    assert.doesNotMatch(await Bun.file(join(logs, "index.md")).text(), /000001\.md/);
+    const abandoned = (await readdir(logs)).find(name => name.startsWith("undone-000001-"));
+    assert.ok(abandoned);
+    assert.ok((await Bun.file(join(logs, abandoned)).text()).includes(firstAdvance.state.lastBeat));
+    const replay = await request(story + "/turn", { agent: "demo", choice: 0, revision: rewound.revision });
+    assert.notEqual(replay.revision, firstAdvance.revision);
+    await request(undoPath, { revision: firstAdvance.revision }, 409);
+    const rewoundAgain = await request(undoPath, { revision: replay.revision });
+    const advanced = await request(story + "/turn", { agent: "demo", choice: 2, revision: rewoundAgain.revision });
     assert.equal(advanced.state.clocks[0].value, 1);
     assert.match(advanced.state.lastBeat, /terjepit/);
     const entry = (await request("/api/stories")).stories.find((item: { id: string }) => item.id === "peron-nol");
@@ -248,6 +356,8 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
       agent: "codex", model: "gpt-uji", text: "langkah berisiko", revision: advanced.revision
     });
     assert.equal(pending.state.turn, 1);
+    assert.equal(pending.canRollback, false);
+    await request(undoPath, { revision: pending.revision }, 409);
     assert.equal((await request(story)).pending.message, "Pintu akan terkunci selamanya.");
     assert.equal(await Bun.file(join(logs, "000002.md")).exists(), false);
     const next = await request(story + "/turn", { agent: "claude", confirm: true, revision: pending.revision });
@@ -265,6 +375,8 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
     assert.match(completedLog, /Kereta belum berangkat/);
 
     const listCalls = async () => (await Bun.file(calls).text()).trim().split("\n").map(line => JSON.parse(line));
+    assert.ok((await listCalls()).some(call => call.compact && call.proseStyle === "en" &&
+      call.scene.includes("Kereta belum berangkat")));
     const fromPremise = await request("/api/stories", { premise: "Surat dari palung." }, 201);
     assert.ok(fromPremise.scene.beats[1].text.trim().split(/\s+/u).length > 260);
     assert.deepEqual(fromPremise.state.settings, storySettings(defaultBrief));
@@ -308,6 +420,7 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
     });
     const oocCall = (await listCalls()).at(-1);
     assert.equal(oocCall.mode, "ooc");
+    assert.equal(oocCall.proseStyle, undefined);
     assert.deepEqual(oocCall.settings, fromPremise.state.settings);
     assert.deepEqual(await request(checkPath), fromPremise);
     assert.equal(await Bun.file(join(storyRoot, fromPremise.id, "logs", "000001.md")).exists(), false);
@@ -353,7 +466,9 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
       freebuffResponse: '{"html":"<story-beat index=\\"1\\"></story-beat>","css":""}' }, 422);
     assert.equal((await request("/api/stories/" + created.id)).revision, refreshed.revision);
     assert.deepEqual((await request("/api/stories/" + created.id)).scene, refreshed.scene);
-    const resumed = await request(activePath, { agent: "codex", text: "Catat pintu ketiga", revision: refreshed.revision });
+    const resumed = await request(activePath, { agent: "codex", model: "gpt-uji", text: "Catat pintu ketiga", revision: refreshed.revision });
+    assert.deepEqual((await request("/api/stories/" + created.id)).state.flags,
+      Array.from({ length: 35 }, (_, index) => "Fakta " + (index + 1)));
     assert.deepEqual(await lastSession(created.id), firstSession);
     assert.equal(resumed.design, undefined);
     await request(designPath, designRequest, 409);
@@ -411,8 +526,21 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
     }
     await Bun.write(join(legacy, "world_bible.md"), initial.bible!);
     const oldStory = await request("/api/stories/" + created.id);
-    const oldContinued = await request(activePath, { agent: "codex", text: "Lanjut", revision: oldStory.revision });
+    const oldContinued = await request(activePath, { agent: "codex", text: "Aksi timeline lama", revision: oldStory.revision });
     assert.equal(oldContinued.state.turn, 9);
+    const oldSession = await lastSession(created.id);
+    const undone = await request("/api/stories/" + created.id + "/rollback", { revision: oldContinued.revision });
+    assert.deepEqual(undone.state, oldStory.state);
+    assert.deepEqual(undone.scene, oldStory.scene);
+    assert.equal(await lastSession(created.id), undefined);
+    assert.match(await Bun.file(join(legacy, "state.md")).text(), /Catatan manual tetap ada/);
+    const alternate = { agent: "freebuff", text: "Aksi timeline lama", revision: undone.revision };
+    const alternatePrompt = (await request(activePath, alternate, 202)).prompt;
+    const alternateContext = JSON.parse(alternatePrompt.split("Input cerita (JSON):\n").at(-1)!);
+    assert.ok(!alternateContext.recent_turns.some((turn: { turn: number }) => turn.turn === 9));
+    assert.ok(!alternateContext.related_logs.some((log: { excerpt: string }) => log.excerpt.includes(alternate.text)));
+    await request(activePath, { ...alternate, agent: "codex", text: "Pilih jalan lain" });
+    assert.notEqual((await lastSession(created.id)).id, oldSession.id);
 
     const freebuffOpening = { agent: "freebuff", title: "Toko Freebuff", premise: "Sebuah surat." };
     assert.match((await request("/api/stories", freebuffOpening, 202)).prompt, /Toko Freebuff/);
@@ -440,6 +568,7 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
     const freebuffPrompt = (await request(story + "/turn", freebuffTurn, 202)).prompt;
     const freebuffContext = JSON.parse(freebuffPrompt.split("Input cerita (JSON):\n").at(-1)!);
     assert.equal(freebuffContext.action, "Hubungi Nara.");
+    assert.doesNotMatch(freebuffPrompt, /Gaya prosa\./);
     assert.deepEqual(freebuffContext.recent_turns.map((turn: { turn: number }) => turn.turn), [0, 1, 2]);
     assert.equal(freebuffContext.recent_turns[2].action, "langkah berisiko");
     assert.equal(freebuffContext.recent_turns[2].result, "Dilanjutkan dengan claude");
@@ -448,13 +577,13 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
     const imported = await request(story + "/turn", { ...freebuffTurn, freebuffResponse: JSON.stringify(fixture) });
     assert.equal(imported.state.turn, 3);
     await request(story + "/turn", { ...freebuffTurn, freebuffResponse: JSON.stringify(fixture) }, 409);
-    const form = new FormData();
-    form.set("character", "Nara");
-    form.set("image", Bun.file(join(import.meta.dir, "public/peron-nol.webp")), "nara.webp");
-    const images = await request(story + "/characters", form);
-    const portrait = await fetch(origin + story + "/characters/" + images.Nara);
-    assert.equal(portrait.headers.get("content-type"), "image/webp");
-    assert.equal((await request(story)).images.Nara, images.Nara);
+    const legacyPhoto = "24c56559-316e-4fa5-b5b8-7db3b234c0e2.webp";
+    const storyDir = join(dir, "stories", "peron-nol");
+    await Bun.write(join(storyDir, "characters", legacyPhoto), Bun.file(join(import.meta.dir, "public/peron-nol.webp")));
+    await Bun.write(join(storyDir, "characters.json"), JSON.stringify({ Nara: legacyPhoto }));
+    await request(story + "/characters", {}, 404);
+    await request(story + "/characters/" + legacyPhoto, undefined, 404);
+    assert.equal((await request(story)).images, undefined);
     assert.equal((await fetch(origin + story + "/turn", { method: "POST", body: "{}" })).status, 403);
 
     assert.equal((await fetch(origin + story + "/delete", { method: "POST" })).status, 403);
@@ -466,7 +595,7 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
     const archived = join(dir, "stories", ".deleted-stories", "peron-nol");
     assert.ok(await Bun.file(join(archived, "state.md")).exists());
     assert.ok(await Bun.file(join(archived, "current_scene.md")).exists());
-    assert.ok(await Bun.file(join(archived, "characters", images.Nara)).exists());
+    assert.ok(await Bun.file(join(archived, "characters", legacyPhoto)).exists());
     assert.ok(await Bun.file(join(archived, "logs", "000003.md")).exists());
 
     const recoveryPath = "/api/recovery/peron-nol";
@@ -476,7 +605,7 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
     assert.equal(Date.parse(listed.expiresAt) - Date.parse(listed.deletedAt), 30 * day);
     const restored = await request(recoveryPath + "/restore", {});
     assert.equal(restored.turn, imported.state.turn);
-    assert.equal((await request(story)).images.Nara, images.Nara);
+    assert.ok(await Bun.file(join(storyDir, "characters", legacyPhoto)).exists());
     assert.deepEqual((await request("/api/recovery")).stories, []);
     await request(recoveryPath + "/purge", {}, 404);
     await request(story);
@@ -494,6 +623,40 @@ test("pindah agent, simpan hot state, konfirmasi, dan pasang potret", async () =
     await request("/api/stories/" + unnamed.id + "/delete", {});
     await request("/api/recovery/" + unnamed.id + "/purge", {});
     await request("/api/recovery/" + unnamed.id + "/restore", {}, 404);
+
+    const prologue = "Reno pindah ke asrama putra. Guru menyuruhnya duduk di sebelah enam murid yang selalu dihindari sekelas. Ruangan langsung sunyi.";
+    for (const [agent, model, premiseGuidance] of [
+      ["codex", undefined, true],
+      ["agy", "gemini-4-hydrogen", false],
+      ["claude", "opus", false]
+    ] as const) {
+      await request("/api/stories", { agent, model, premise: prologue }, 201);
+      const call = (await listCalls()).at(-1);
+      assert.equal(call.premise, prologue);
+      assert.equal(call.premiseGuidance, premiseGuidance, agent);
+    }
+
+    let handoff = await request("/api/stories/" + created.id);
+    for (const [agent, model, proseStyle, compact] of [
+      ["agy", "gemini-4-hydrogen-medium", undefined, false],
+      ["agy", "muse-ember", "id", false],
+      ["agy", "muse-ember", "id", true],
+      ["agy", "muse-spark", "id", false],
+      ["agy", "claude-sonnet-5", undefined, false],
+      ["opencode", "provider/qwen", "id", false],
+      ["opencode", "google/gemini-4-hydrogen", undefined, false],
+      ["cursor", "auto", undefined, false],
+      ["claude", "opus", undefined, false]
+    ] as const) {
+      const before = await lastSession(created.id);
+      handoff = await request(activePath, { agent, model, text: "Lanjut", revision: handoff.revision });
+      const call = (await listCalls()).at(-1);
+      assert.equal(call.proseStyle, proseStyle, model);
+      assert.equal(call.compact, compact, model);
+      assert.equal((await lastSession(created.id)).id === before.id, compact, model);
+      assert.match(call.scene, /Kereta belum berangkat/, model);
+      assert.equal(call.hasCanon, !compact, model);
+    }
   } finally {
     server.kill();
     await server.exited;

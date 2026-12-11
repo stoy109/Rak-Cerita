@@ -45,14 +45,14 @@ function coverFor(story) {
   return { cover, color };
 }
 
-function previewText(story) {
-  if (story.id === "peron-nol") return peronDescription;
-  const text = story.lastBeat?.trim() || story.sceneTitle?.trim() || "Buka cerita untuk membaca adegannya.";
+function previewText(story, t) {
+  if (story.id === "peron-nol") return t(peronDescription);
+  const text = story.lastBeat?.trim() || story.sceneTitle?.trim() || t("Buka cerita untuk membaca adegannya.");
   if (text.length <= 190) return text;
   return text.slice(0, 190).replace(/\s+\S*$/u, "").trimEnd() + "…";
 }
 
-export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, storyDeleted }) {
+export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, storyDeleted, t }) {
   const root = byId("bookshelf");
   const stage = byId("shelf-books");
   const preview = byId("book-preview");
@@ -88,7 +88,7 @@ export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, 
   function syncSelection() {
     const current = books[active];
     byId("shelf-title").textContent = current?.story.title ?? "";
-    byId("shelf-position").textContent = current ? (active + 1) + " / " + books.length + " buku" : "";
+    byId("shelf-position").textContent = current ? t("{0} / {1} buku", active + 1, books.length) : "";
     byId("shelf-hint").hidden = books.length < 2;
     byId("shelf-controls").hidden = books.length < 2;
     for (const [index, { anchor }] of books.entries()) {
@@ -153,7 +153,7 @@ export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, 
       const { cover, color } = coverFor(story);
       anchor.className = "shelf-tome";
       anchor.href = storyHref(story.id);
-      anchor.setAttribute("aria-label", "Buka buku " + story.title);
+      anchor.setAttribute("aria-label", t("Buka buku {0}", story.title));
       anchor.setAttribute("aria-haspopup", "dialog");
       anchor.style.setProperty("--cover-color", color);
       anchor.append(cover);
@@ -178,9 +178,9 @@ export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, 
     if (preview.open || !books[active]) return;
     const { story, anchor } = books[active];
     const thumbnail = anchor.getBoundingClientRect();
-    const description = previewText(story);
+    const description = previewText(story, t);
     byId("book-title").textContent = story.title;
-    byId("book-context").textContent = story.id === "peron-nol" ? "Horor urban" : story.location || "";
+    byId("book-context").textContent = story.id === "peron-nol" ? t("Horor urban") : story.location || "";
     byId("book-description").textContent = description;
     byId("book-description-mobile").textContent = description;
     byId("book-cover-inset").replaceChildren(coverFor(story).cover);
@@ -302,7 +302,7 @@ export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, 
     const story = books[active].story;
     deleteConfirm.disabled = deleteCancel.disabled = true;
     deleteStatus.dataset.error = "false";
-    deleteStatus.textContent = "Menghapus dari rak…";
+    deleteStatus.textContent = t("Menghapus dari rak…");
     try {
       await deleteStory(story.id);
     } catch (error) {

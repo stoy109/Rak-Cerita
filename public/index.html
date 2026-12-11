@@ -100,6 +100,7 @@
               <textarea id="action" name="action" rows="3" maxlength="2000" required placeholder="Aku… · status · recap · ooc: pertanyaan"></textarea>
               <button type="submit" class="primary">Kirim aksi</button>
             </form>
+            <button type="button" id="undo-turn" aria-haspopup="dialog" aria-controls="undo-turn-dialog" hidden>Kembali ke pilihan sebelumnya</button>
             <p class="muted" id="agent-note"></p>
             <p class="status" id="turn-status" role="status"></p>
           </section>
@@ -107,6 +108,15 @@
       </div>
     </article>
   </main>
+
+  <dialog id="undo-turn-dialog" class="confirm-dialog" aria-labelledby="undo-turn-title" aria-describedby="undo-turn-description">
+    <h1 id="undo-turn-title">Kembali satu giliran?</h1>
+    <p id="undo-turn-description">Aksi terakhir dan akibatnya keluar dari alur aktif. Pilihan sebelumnya bisa lo jawab lagi.</p>
+    <form method="dialog">
+      <button value="cancel" autofocus>Batal</button>
+      <button value="undo" class="primary danger-action">Kembali ke pilihan</button>
+    </form>
+  </dialog>
 
   <dialog id="book-preview" aria-labelledby="book-title">
     <div class="preview-content">
@@ -160,7 +170,7 @@
 
   <dialog id="recovery-purge-dialog" class="confirm-dialog" aria-labelledby="recovery-purge-title" aria-describedby="recovery-purge-description recovery-purge-status">
     <h1 id="recovery-purge-title">Hapus permanen?</h1>
-    <p id="recovery-purge-description">Naskah, progres, dan gambar karakter untuk <strong id="recovery-purge-name"></strong> akan dihapus permanen.</p>
+    <p id="recovery-purge-description">Semua file cerita untuk <strong id="recovery-purge-name"></strong> akan dihapus permanen.</p>
     <form id="recovery-purge-form">
       <button type="button" id="recovery-purge-cancel" autofocus>Batal</button>
       <button type="submit" id="recovery-purge-confirm" class="primary danger-action">Hapus permanen</button>
@@ -232,6 +242,16 @@
     </div>
     <p class="status" id="drawer-status" role="status"></p>
 
+    <section class="drawer-section" aria-labelledby="language-title">
+      <h3 id="language-title">Bahasa</h3>
+      <label for="app-language">Bahasa tampilan dan prompt</label>
+      <select id="app-language" aria-describedby="language-help">
+        <option value="id" lang="id">Bahasa Indonesia</option>
+        <option value="en" lang="en">English</option>
+      </select>
+      <p class="muted" id="language-help">Cerita baru mengikuti pilihan ini. Cerita yang sedang berjalan tetap memakai bahasanya sendiri.</p>
+    </section>
+
     <section class="drawer-section" id="freebuff-step" hidden>
       <h3>Giliran Freebuff</h3>
       <p class="muted">Buka Freebuff di terminal. Kirim prompt ini, lalu tempel blok JSON dari balasannya.</p>
@@ -288,19 +308,15 @@
       <p id="design-status" class="status" role="status"></p>
     </section>
 
-    <section class="drawer-section" id="drawer-characters">
-      <h3>Gambar karakter</h3>
-      <div id="gallery" class="gallery"></div>
-      <form id="upload-form" enctype="multipart/form-data">
-        <label for="character">Nama karakter</label>
-        <input id="character" name="character" list="characters" required maxlength="100" placeholder="Misalnya Nara…">
-        <datalist id="characters"></datalist>
-        <label for="portrait">File lokal</label>
-        <input id="portrait" name="image" type="file" accept="image/png,image/jpeg,image/webp" required>
-        <p class="muted">PNG, JPEG, atau WebP hingga 8 MB.</p>
-        <div id="portrait-preview"></div>
-        <button type="submit">Pasang gambar</button>
-      </form>
+    <section class="drawer-section" aria-labelledby="agent-limits-title">
+      <h3 id="agent-limits-title">Limit agent</h3>
+      <label for="limit-agent">Agent yang dicek</label>
+      <select id="limit-agent" aria-describedby="limit-help"></select>
+      <p id="limit-help" class="muted"></p>
+      <p id="limit-source" class="limit-source"></p>
+      <button type="button" id="check-limit" class="studio-new">Cek limit</button>
+      <p id="limit-status" class="status" role="status"></p>
+      <div id="limit-results"></div>
     </section>
   </dialog>
 </body>

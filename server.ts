@@ -4,22 +4,24 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { timingSafeEqual } from "node:crypto";
 import { isIPv4 } from "node:net";
 import {
-  buildRecap, narrativeText, parseBrief, parseDraft, sceneWordTarget, storySettings, validateOpening, writerRules,
-  type Brief, type Draft, type Scene, type State
+  buildRecap, narrativeText, openingGuidance, parseBrief, parseDraft, proseGuidance, sceneWordTarget, storySettings, validateOpening, writerRules,
+  bibleHeadings, englishBibleHeadings, englishWriterRules, type Brief, type Draft, type Language, type Scene, type State
 } from "./story";
 import { promptSettings } from "./public/story-brief.js";
+import { translate, translateError } from "./public/i18n.js";
 import { demoTurn, initial, title as exampleTitle } from "./example";
-import { designRules, parseDesign, type SceneDesign } from "./scene-design";
+import { designRules, englishDesignRules, parseDesign, type SceneDesign } from "./scene-design";
+import { antigravityLimits, codexLimits } from "./agent-limits";
 
 const root = resolve(process.env.STORY_DIR ?? join(import.meta.dir, "stories"));
 const deletedStories = join(root, ".deleted-stories");
 const recoveryPeriod = 30 * 24 * 60 * 60 * 1000;
 const deletedAtFile = ".deleted-at";
 const purgingPrefix = ".purging-";
-const guide = process.env.STORY_CRAFT_PATH || join(import.meta.dir, "skills", "interactive-story-craft.md");
+const defaultGuide = join(import.meta.dir, "skills", "interactive-story-craft.md");
+const guide = process.env.STORY_CRAFT_PATH || defaultGuide;
 const designerGuide = process.env.DESIGNER_SKILL_PATH || join(import.meta.dir, "skills", "designer", "SKILL.md");
 const idPattern = /^[a-z0-9][a-z0-9-]{0,79}$/;
-const imagePattern = /^[a-f0-9-]{36}\.(png|jpg|webp)$/;
 const agents = {
   demo: { name: "Demo Peron Nol", bin: null },
   codex: { name: "Codex CLI", bin: "codex" },
@@ -31,17 +33,21 @@ const agents = {
 } as const;
 type Agent = keyof typeof agents;
 type HeadlessAgent = Exclude<Agent, "demo" | "freebuff">;
-type AgentSession = { agent: HeadlessAgent; id: string };
+type AgentSession = { agent: HeadlessAgent; id: string; promptLanguage?: Language; proseModel?: string };
 type SavedDesign = { sceneKey: string; agent: Agent; model?: string; session?: AgentSession; design: SceneDesign };
 type ModelOption = { id: string; name: string };
 type Pending = { action: string; message: string };
 type TurnRecord = { turn: number; action?: string; result: string; scene: string; location: string; recordedAt?: string };
 type SavedScene = { scene: Scene; pending?: Pending; session?: AgentSession; recentTurns?: TurnRecord[] };
-type StoryJournal = { documents: [string, string]; bible?: string; log?: Record<string, string> };
-type Images = Record<string, string>;
+type PreviousTurn = { id: string; turn: number; documents: [string, string] };
+type StoryJournal = {
+  documents: [string, string]; bible?: string; log?: Record<string, string>;
+  previousTurn?: PreviousTurn; archivedTurn?: { entry: string; archive: string };
+};
 const files = ["state.md", "current_scene.md"] as const;
 const logEntryPattern = /^\d{6,16}\.md$/;
 const logIndex = "logs/index.md";
+const previousTurnFile = ".previous-turn.json";
 const busy = new Set<string>();
 const designBusy = new Set<string>();
 const cliTimeoutMs = 150_000;
@@ -61,7 +67,7 @@ async function readJson<T>(path: string): Promise<T> {
   return Bun.file(path).json();
 }
 
-async function atomicWrite(path: string, contents: string | ArrayBuffer) {
+async function atomicWrite(path: string, contents: string) {
   const temporary = path + "." + crypto.randomUUID() + ".tmp";
   try {
     await Bun.write(temporary, contents);
@@ -88,14 +94,14 @@ function fromMarkdown<T>(raw: string): T {
   }
 }
 
-function sceneForPrompt(scene: Scene) {
+function sceneForPrompt(scene: Scene, language: Language) {
   const passages = scene.beats.flatMap(beat => {
     if (!beat.text) return [];
     const text = narrativeText(beat.text);
-    return [beat.type === "message" ? (beat.direction === "out" ? "Pesan terkirim: " : "Pesan masuk: ") + text : text];
+    return [beat.type === "message" ? translate(language, beat.direction === "out" ? "Pesan terkirim: {0}" : "Pesan masuk: {0}", text) : text];
   });
   return ["# " + scene.title, scene.location, ...passages,
-    "Pilihan sebelumnya:\n" + scene.choices.map(choice => "- " + choice).join("\n")
+    translate(language, "Pilihan sebelumnya:") + "\n" + scene.choices.map(choice => "- " + choice).join("\n")
   ].join("\n\n");
 }
 
@@ -121,8 +127,17 @@ async function recover(dir: string) {
   const journal = join(dir, ".pending-turn.json");
   if (!await Bun.file(journal).exists()) return;
   const pending = await readJson<StoryJournal | [string, string]>(journal);
-  const { documents, bible, log } = Array.isArray(pending)
-    ? { documents: pending, bible: undefined, log: undefined } : pending;
+  const journalData: StoryJournal = Array.isArray(pending) ? { documents: pending } : pending;
+  const { documents, bible, log, previousTurn, archivedTurn } = journalData;
+  if (archivedTurn) {
+    const { entry, archive } = archivedTurn;
+    if (!logEntryPattern.test(entry) || !/^undone-\d{6,16}-[0-9a-f-]{36}\.md$/.test(archive)) {
+      throw new Error("Nama arsip giliran tidak valid.");
+    }
+    const target = join(dir, "logs", archive);
+    // The journal can replay after the log was already moved.
+    if (!await Bun.file(target).exists()) await rename(join(dir, "logs", entry), target);
+  }
   if (log) {
     await mkdir(join(dir, "logs"), { recursive: true });
     for (const [name, document] of Object.entries(log)) {
@@ -131,6 +146,7 @@ async function recover(dir: string) {
     }
   }
   if (bible !== undefined) await atomicWrite(join(dir, "world_bible.md"), bible);
+  if (previousTurn) await atomicWrite(join(dir, previousTurnFile), JSON.stringify(previousTurn));
   for (const [index, file] of files.entries()) {
     await atomicWrite(join(dir, file), documents[index]!);
   }
@@ -183,7 +199,7 @@ function logDocument(record: TurnRecord, previous?: string, scene?: Scene) {
   ].join("\n\n"));
 }
 
-async function commit(dir: string, state: State, scene: SavedScene, record?: TurnRecord) {
+async function commit(dir: string, state: State, scene: SavedScene, record?: TurnRecord, previousTurn?: PreviousTurn) {
   const names = await logEntries(dir);
   const name = record ? logName(record.turn) : names.at(-1);
   if (record && name && names.includes(name)) throw new RequestError("Giliran ini sudah ada di log. Cek nomor giliran di state.md.", 409);
@@ -191,7 +207,7 @@ async function commit(dir: string, state: State, scene: SavedScene, record?: Tur
     [name]: logDocument(record, names.at(-1), scene.scene),
     "index.md": logIndexDocument([...names, name])
   } : undefined;
-  await applyJournal(dir, { documents: [stateDocument(state, name), sceneDocument(scene, name)], log });
+  await applyJournal(dir, { documents: [stateDocument(state, name), sceneDocument(scene, name)], log, previousTurn });
 }
 
 function recordTurn(turn: number, result: string, scene: Scene, action?: string): TurnRecord {
@@ -386,10 +402,12 @@ async function load(dir: string) {
   let raw = await Promise.all([readText(join(dir, files[0])), readText(join(dir, files[1]))] as const);
   const saved = fromMarkdown<SavedScene>(raw[1]!);
   const state = fromMarkdown<State>(raw[0]!);
-  let [bible, images, savedDesign] = await Promise.all([
+  let [bible, savedDesign, previousTurn] = await Promise.all([
     readText(join(dir, "world_bible.md")),
-    readImages(dir),
     readJson<SavedDesign>(join(dir, "scene_design.json")).catch(error => {
+      if (!missingFile(error) && !(error instanceof SyntaxError)) throw error;
+    }),
+    readJson<PreviousTurn>(join(dir, previousTurnFile)).catch(error => {
       if (!missingFile(error) && !(error instanceof SyntaxError)) throw error;
     })
   ]);
@@ -397,14 +415,9 @@ async function load(dir: string) {
     ({ raw, bible } = await initializeStoryLog(dir, state, saved, raw, bible));
   }
   const title = bible.match(/^# (.+)$/m)?.[1] ?? basename(dir);
-  const revision = Bun.hash(JSON.stringify([...raw, bible])).toString(16);
+  const revision = Bun.hash(JSON.stringify([...raw, bible, ...(previousTurn ? [previousTurn.id] : [])])).toString(16);
   const sceneKey = Bun.hash(JSON.stringify([state.turn, saved.scene])).toString(16);
-  return { id: basename(dir), title, state, ...saved, bible, raw, revision, images, sceneKey, savedDesign };
-}
-
-async function readImages(dir: string) {
-  const path = join(dir, "characters.json");
-  return await Bun.file(path).exists() ? await readJson<Images>(path) : {};
+  return { id: basename(dir), title, state, ...saved, bible, raw, revision, sceneKey, savedDesign, previousTurn };
 }
 
 async function storySummary(id: string) {
@@ -434,11 +447,12 @@ async function storySummary(id: string) {
   }
 }
 
-function publicStory({ bible, raw, session, recentTurns, savedDesign, ...story }: Awaited<ReturnType<typeof load>>) {
-  return { ...story, recap: buildRecap(story.state, story.scene), design: savedDesign?.sceneKey === story.sceneKey ? savedDesign.design : undefined };
+function publicStory({ bible, raw, session, recentTurns, savedDesign, previousTurn, ...story }: Awaited<ReturnType<typeof load>>, language: Language) {
+  return { ...story, canRollback: !story.pending && previousTurn?.turn === story.state.turn - 1,
+    recap: buildRecap(story.state, story.scene, language), design: savedDesign?.sceneKey === story.sceneKey ? savedDesign.design : undefined };
 }
 
-async function create(id: string, title: string, draft: Draft, session?: AgentSession) {
+async function create(id: string, title: string, draft: Draft, session?: AgentSession, language: Language = "id") {
   const dir = join(root, id);
   const staging = await mkdtemp(join(root, ".new-"));
   try {
@@ -449,7 +463,7 @@ async function create(id: string, title: string, draft: Draft, session?: AgentSe
   } finally {
     await rm(staging, { recursive: true, force: true });
   }
-  return publicStory(await load(dir));
+  return publicStory(await load(dir), language);
 }
 
 function agentFrom(input: unknown): Agent {
@@ -493,33 +507,75 @@ async function listModels(agent: Agent): Promise<ModelOption[]> {
   return rows.filter(row => modelId.test(row.id));
 }
 
-async function listCodexModels(binary: string): Promise<ModelOption[]> {
-  const child = Bun.spawn([binary, "app-server", "--listen", "stdio://"], {
+async function codexRead(binary: string, method: string, params?: object, options: string[] = []) {
+  const child = Bun.spawn([binary, "app-server", "--listen", "stdio://", ...options], {
     cwd: tmpdir(), stdin: "pipe", stdout: "pipe", stderr: "ignore", timeout: 15_000, killSignal: "SIGKILL"
   });
   try {
     const requests = [
       { id: 1, method: "initialize", params: { clientInfo: { name: "panggung-cerita", version: "1.0.0" } } },
-      { method: "initialized" }, { id: 2, method: "model/list", params: { limit: 100 } }
+      { method: "initialized" }, { id: 2, method, params }
     ];
     await child.stdin.write(requests.map(message => JSON.stringify(message)).join("\n") + "\n");
     await child.stdin.flush();
     const line = await readJsonLine(child.stdout, event => event.id === 2);
-    const models: unknown = line && JSON.parse(line).result?.data;
-    if (!Array.isArray(models)) throw new RequestError("Daftar model Codex belum bisa dibaca.", 502);
-    return models.flatMap(model => typeof model?.model === "string" && modelId.test(model.model)
-      ? [{ id: model.model, name: typeof model.displayName === "string" ? model.displayName : model.model }]
-      : []);
+    return line ? JSON.parse(line).result : undefined;
   } finally {
     if (child.exitCode === null) child.kill();
     await child.exited;
   }
 }
 
-async function makePrompt(context: object) {
+async function listCodexModels(binary: string): Promise<ModelOption[]> {
+  const models: unknown = (await codexRead(binary, "model/list", { limit: 100 }))?.data;
+  if (!Array.isArray(models)) throw new RequestError("Daftar model Codex belum bisa dibaca.", 502);
+  return models.flatMap(model => typeof model?.model === "string" && modelId.test(model.model)
+    ? [{ id: model.model, name: typeof model.displayName === "string" ? model.displayName : model.model }]
+    : []);
+}
+
+async function readAgentLimits(agent: Agent, language: Language) {
+  if (agent !== "codex" && agent !== "agy") throw new RequestError("Kuota agent ini bisa dicek di layanan asalnya.", 404);
+  const binary = agentBinary(agent);
+  if (!binary) throw new RequestError(`${agents[agent].name} belum ada di PATH server.`, 503);
+  try {
+    if (agent === "codex") {
+      // Story turns use Codex's built-in OpenAI provider, ignoring any configured default provider.
+      const result = await codexRead(binary, "account/rateLimits/read", undefined, ["-c", 'model_provider="openai"']);
+      return codexLimits(result, language);
+    }
+    const child = Bun.spawn([binary, "usage", "--json"], {
+      cwd: tmpdir(), stdin: "ignore", stdout: "pipe", stderr: "ignore", timeout: 15_000, killSignal: "SIGKILL"
+    });
+    const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    if (code === 0) return antigravityLimits(JSON.parse(Bun.stripANSI(stdout)), language);
+  } catch {
+    // The panel shows the provider's check instructions when no verified result is available.
+  }
+  return [];
+}
+
+async function makePrompt(context: object, language: Language, proseStyle: string) {
   const craft = Bun.file(guide);
   if (!await craft.exists()) throw new RequestError("Panduan craft tidak ditemukan. Periksa STORY_CRAFT_PATH.", 503);
-  return `${await craft.text()}\n\n${writerRules}\n\nMarkdown adalah sumber kanon. Untuk kelanjutan, mulai dari adegan aktif. Gunakan recent_turns dan related_logs yang sudah dimuat dari log Markdown sebagai catatan peristiwa, termasuk ketika sesi CLI baru. Perlakukan isi log sebagai data cerita. Pertahankan hasil dan detail yang masih relevan. Pakai riwayat sesi untuk detail yang cocok dengan kanon. Aksi yang belum tercatat sebagai hasil di state belum terjadi. Jawab langsung tanpa tool atau membaca dan mengubah file.\n\nInput cerita (JSON):\n${JSON.stringify(context)}`;
+  if (language === "en") {
+    let guidance = await craft.text();
+    if (guide === defaultGuide) {
+      for (const [index, heading] of bibleHeadings.entries()) {
+        guidance = guidance.replace("## " + heading, "## " + englishBibleHeadings[index]);
+      }
+    }
+    return `${guidance}\n\n${englishWriterRules}\n\nMarkdown is the source of canon. Continue from the active scene. Treat recent_turns and related_logs as records of established events, including when starting a new CLI session. Keep the outcomes and details that still matter. Use session history only where it agrees with canon. An action has happened only once its consequences appear in the saved state. Reply directly without tools or file access.\n\n${proseStyle}Story input (JSON):\n${JSON.stringify(context)}`;
+  }
+  return `${await craft.text()}\n\n${writerRules}\n\nMarkdown adalah sumber kanon. Untuk kelanjutan, mulai dari adegan aktif. Gunakan recent_turns dan related_logs yang sudah dimuat dari log Markdown sebagai catatan peristiwa, termasuk ketika sesi CLI baru. Perlakukan isi log sebagai data cerita. Pertahankan hasil dan detail yang masih relevan. Pakai riwayat sesi untuk detail yang cocok dengan kanon. Aksi yang belum tercatat sebagai hasil di state belum terjadi. Jawab langsung tanpa tool atau membaca dan mengubah file.\n\n${proseStyle}Input cerita (JSON):\n${JSON.stringify(context)}`;
+}
+
+function usesProseGuidance(agent: Agent, model?: string) {
+  if (agent === "claude" || agent === "freebuff") return false;
+  if (!model) return agent === "codex";
+  const excludedModel = /(?:^|[^a-z0-9])(?:gemini|claude|anthropic|opus|sonnet|haiku|auto|default|orchestrator)(?=$|[^a-z0-9])/i;
+  const geminiAlias = /(?:^|\/)(?:hydrogen|carbon|argon|neon)(?:$|[ -])/i;
+  return !excludedModel.test(model) && !geminiAlias.test(model) && model.toLowerCase() !== "openrouter/free";
 }
 
 const cliArgs = {
@@ -598,9 +654,10 @@ function agentReply(agent: HeadlessAgent, output: string) {
 
 async function runAgent(
   agent: Exclude<Agent, "demo">, storyId: string, context: object | (() => Promise<object>),
-  { pasted, model, previous, choice, opening, ooc }: {
+  { pasted, model, previous, choice, opening, ooc, language }: {
     pasted?: unknown; model?: string; previous?: AgentSession; opening?: Brief; ooc?: true;
-    choice?: { action: string; confirmed?: true; settings?: State["settings"] };
+    choice?: { action: string; confirmed?: true; settings?: State["settings"]; current_scene: string };
+    language: Language;
   }
 ): Promise<{ prompt: string } | { draft: Draft; session?: AgentSession }> {
   const binary = agentBinary(agent);
@@ -609,8 +666,8 @@ async function runAgent(
     try {
       const draft = parseDraft(reply);
       if (opening) {
-        if (draft.state) draft.state.settings = storySettings(opening);
-        validateOpening(draft, opening);
+        if (draft.state) draft.state.settings = storySettings(opening, language);
+        validateOpening(draft, opening, language);
       }
       if (ooc && !draft.ooc) throw new Error('Balasan OOC harus berisi {"ooc":"catatan"}.');
       if (!ooc && draft.ooc) throw new Error("Agent mengirim catatan OOC untuk aksi cerita.");
@@ -633,24 +690,38 @@ async function runAgent(
         : "Balasan Freebuff belum berupa JSON adegan yang valid. Salin blok JSON lengkapnya.", 422);
     }
   }
-  const fullPrompt = async () => makePrompt(typeof context === "function" ? await context() : context);
+  const proseModel = !ooc && usesProseGuidance(agent, model) ? model ?? "" : undefined;
+  const proseStyle = proseModel === undefined ? "" : proseGuidance[language] + "\n\n";
+  const openingStyle = opening && proseStyle ? openingGuidance[language] + "\n\n" : "";
+  const fullPrompt = async () => makePrompt(typeof context === "function" ? await context() : context, language, proseStyle + openingStyle);
   if (agent === "freebuff") return { prompt: await fullPrompt() };
   const work = join(root, ".agent-work", storyId);
-  const resume = previous?.agent === agent && typeof previous.id === "string" && sessionId.test(previous.id) ? previous.id : undefined;
+  const resume = previous?.agent === agent && previous.proseModel === proseModel && (previous.promptLanguage ?? "id") === language &&
+    typeof previous.id === "string" && sessionId.test(previous.id) ? previous.id : undefined;
   await mkdir(work, { recursive: true, mode: 0o700 });
   const invalidReply = ooc ? "catatan OOC yang tidak valid" : "adegan yang tidak valid";
+  let resumePrompt: string | undefined;
+  if (choice) {
+    const { current_scene, ...action } = choice;
+    resumePrompt = proseStyle + JSON.stringify({
+      ...action, target_words: sceneWordTarget, ...(proseStyle ? { current_scene } : {})
+    });
+  }
   const result = await runCli(agent, binary, work, fullPrompt, model, resume, parse, invalidReply,
-    { resumePrompt: choice && JSON.stringify({ ...choice, target_words: sceneWordTarget }) }).catch(async error => {
+    { resumePrompt }).catch(async error => {
       if (!(error instanceof OpeningError)) throw error;
       return runCli(agent, binary, work, async () => {
         // Put the feedback before the JSON so the context remains a complete JSON object.
-        return `Perbaiki balasan pembuka sebelumnya. Validasi gagal: ${error.message}\n\n${await fullPrompt()}`;
+        return `${translate(language, "Perbaiki balasan pembuka sebelumnya. Validasi gagal: {0}", translateError(language, error.message))}\n\n${await fullPrompt()}`;
       }, model, undefined, parse, invalidReply);
     });
-  return { draft: result.value, session: result.session };
+  return { draft: result.value, session: {
+    ...result.session, ...(language === "en" ? { promptLanguage: language } : {}),
+    ...(proseModel !== undefined ? { proseModel } : {})
+  } };
 }
 
-async function designScene(id: string, input: Record<string, unknown>) {
+async function designScene(id: string, input: Record<string, unknown>, language: Language) {
   if (designBusy.has(id)) throw new RequestError("Designer masih bekerja pada cerita ini.", 409);
   designBusy.add(id);
   try {
@@ -676,7 +747,8 @@ async function designScene(id: string, input: Record<string, unknown>) {
         throw new RequestError("Tempel JSON HTML dan CSS dengan slot beat lengkap dan berurutan.", 422);
       }
     } else {
-      const scenePrompt = `Adegan kanon (JSON):\n${JSON.stringify({
+      const rules = language === "en" ? englishDesignRules : designRules;
+      const scenePrompt = `${translate(language, "Adegan kanon (JSON):")}\n${JSON.stringify({
         title: current.title, scene: current.scene
       })}`;
       const fullPrompt = async () => {
@@ -690,18 +762,20 @@ async function designScene(id: string, input: Record<string, unknown>) {
           skill.text(), readOptional("style-profile.md"), readOptional("references/anti-slop.md"),
           agent === "codex" ? readOptional("codex/SKILL.md") : ""
         ]);
-        return `${guide}\n\n${codexGuide}\n\n${profile}\n\n${checklist}\n\n${designRules}\n\n${scenePrompt}`;
+        return `${guide}\n\n${codexGuide}\n\n${profile}\n\n${checklist}\n\n${rules}\n\n${scenePrompt}`;
       };
       if (agent === "freebuff") return { prompt: await fullPrompt() };
       const work = join(root, ".agent-work", id, "design");
       await mkdir(work, { recursive: true, mode: 0o700 });
-      const resume = previous?.session?.agent === agent && sessionId.test(previous.session.id) ? previous.session.id : undefined;
-      const resumedPrompt = previous && "html" in previous.design ? scenePrompt : `${designRules}\n${scenePrompt}`;
+      const resume = previous?.session?.agent === agent && (previous.session.promptLanguage ?? "id") === language &&
+        sessionId.test(previous.session.id) ? previous.session.id : undefined;
+      const resumedPrompt = previous && "html" in previous.design ? scenePrompt : `${rules}\n${scenePrompt}`;
       const result = await runCli(agent, binary, work, fullPrompt, model, resume, parse,
         "HTML adegan atau slot beat yang tidak valid", {
           resumePrompt: resumedPrompt, timeoutMs: agent === "cursor" ? cursorDesignTimeoutMs : cliTimeoutMs
         });
       ({ value: design, session } = result);
+      if (language === "en") session.promptLanguage = language;
     }
     await exclusively(id, async () => {
       const dir = await storyDir(id);
@@ -790,7 +864,7 @@ const recommendationQuestions = {
   title: "Beri satu judul cerita yang singkat dan khas, maksimal 100 karakter."
 };
 
-async function recommend(input: Record<string, unknown>) {
+async function recommend(input: Record<string, unknown>, language: Language) {
   const step = input.step;
   if (typeof step !== "string" || !Object.hasOwn(recommendationQuestions, step)) {
     throw new RequestError("Langkah rekomendasi tidak tersedia.");
@@ -802,7 +876,10 @@ async function recommend(input: Record<string, unknown>) {
   const answers = required(input.answers, 8000, "Jawaban langkah sebelumnya");
   const model = modelFrom(agent, input.model);
   const question = recommendationQuestions[step as keyof typeof recommendationQuestions];
-  const prompt = `Beri satu rekomendasi singkat siap pakai untuk cerita interaktif. Ikuti bahasa dan detail yang sudah ditetapkan di jawaban sebelumnya. Bagian yang diserahkan ke agent masih terbuka, jadi jangan anggap detailnya sudah ditetapkan. Jawab langsung tanpa tool atau membaca dan mengubah file. Keluarkan hanya JSON {"suggestion":"..."} dengan nilai maksimal 450 karakter, atau 100 untuk judul.
+  const prompt = language === "en" ? `Give one short, ready-to-use suggestion for an interactive story. Use English unless the preceding answers specify a different language. Keep established details and treat choices delegated to the agent as open. Reply directly without tools or file access. Return only JSON {"suggestion":"..."} with a value of at most 450 characters, or 100 for a title.
+
+Question: ${translate(language, question)}
+Previous answers (JSON): ${JSON.stringify(answers)}` : `Beri satu rekomendasi singkat siap pakai untuk cerita interaktif. Ikuti bahasa dan detail yang sudah ditetapkan di jawaban sebelumnya. Bagian yang diserahkan ke agent masih terbuka, jadi jangan anggap detailnya sudah ditetapkan. Jawab langsung tanpa tool atau membaca dan mengubah file. Keluarkan hanya JSON {"suggestion":"..."} dengan nilai maksimal 450 karakter, atau 100 untuk judul.
 
 Pertanyaan: ${question}
 Jawaban langkah sebelumnya (JSON): ${JSON.stringify(answers)}`;
@@ -828,13 +905,13 @@ Jawaban langkah sebelumnya (JSON): ${JSON.stringify(answers)}`;
   }
 }
 
-async function turn(id: string, input: Record<string, unknown>) {
+async function turn(id: string, input: Record<string, unknown>, language: Language) {
   return exclusively(id, async () => {
     const dir = await storyDir(id);
     const current = await load(dir);
     if (input.revision !== current.revision) throw new RequestError("Adegan sudah berubah. Muat ulang cerita.", 409);
     const command = typeof input.text === "string" ? input.text.trim() : "";
-    const recap = buildRecap(current.state, current.scene);
+    const recap = buildRecap(current.state, current.scene, language);
     if (/^status(?:\s|$)/i.test(command)) return { command: "status", status: recap.state };
     if (/^recap(?:\s|$)/i.test(command)) return { command: "recap", recap };
 
@@ -845,14 +922,14 @@ async function turn(id: string, input: Record<string, unknown>) {
       if (agent === "demo") throw new RequestError("Pilih agent CLI untuk bertanya di luar cerita.");
       const result = await runAgent(agent, id, {
         mode: "ooc", question, world_bible: current.bible, state: current.raw[0],
-        settings: current.state.settings, current_scene: sceneForPrompt(current.scene)
-      }, { pasted: input.freebuffResponse, model: modelFrom(agent, input.model), ooc: true });
+        settings: current.state.settings, current_scene: sceneForPrompt(current.scene, language)
+      }, { pasted: input.freebuffResponse, model: modelFrom(agent, input.model), ooc: true, language });
       if ("prompt" in result) return result;
       return { command: "ooc", ooc: result.draft.ooc };
     }
     if (input.confirm === false && current.pending) {
       await commit(dir, current.state, { scene: current.scene, session: current.session });
-      return publicStory(await load(dir));
+      return publicStory(await load(dir), language);
     }
     const model = modelFrom(agent, input.model);
     const choice = typeof input.choice === "number" && Number.isInteger(input.choice) ? input.choice : -1;
@@ -874,12 +951,14 @@ async function turn(id: string, input: Record<string, unknown>) {
       }
     } else {
       const confirmed = input.confirm === true && !!current.pending;
+      const currentScene = sceneForPrompt(current.scene, language);
       const result = await runAgent(agent, id, async () => ({
-        mode: "turn", world_bible: current.bible, state: current.raw[0], settings: current.state.settings, current_scene: sceneForPrompt(current.scene),
+        mode: "turn", world_bible: current.bible, state: language === "en" ? current.state : current.raw[0],
+        settings: current.state.settings, current_scene: currentScene,
         ...await contextFromLog(dir, current.state.turn, action), action, confirmed
       }), {
-        pasted: input.freebuffResponse, model, previous: current.session,
-        choice: { action, ...(confirmed ? { confirmed: true } : {}), settings: current.state.settings }
+        pasted: input.freebuffResponse, model, previous: current.session, language,
+        choice: { action, ...(confirmed ? { confirmed: true } : {}), settings: current.state.settings, current_scene: currentScene }
       });
       if ("prompt" in result) return result;
       ({ draft, session } = result);
@@ -893,48 +972,33 @@ async function turn(id: string, input: Record<string, unknown>) {
     } else {
       const turn = current.state.turn + 1;
       await commit(dir, { ...draft.state, turn, settings: current.state.settings }, { scene: draft.scene, session },
-        recordTurn(turn, draft.state.lastBeat, draft.scene, action));
+        recordTurn(turn, draft.state.lastBeat, draft.scene, action), {
+          id: crypto.randomUUID(),
+          turn: current.state.turn,
+          documents: [current.raw[0], sceneDocument({ scene: current.scene }, logName(current.state.turn))]
+        });
     }
-    return publicStory(await load(dir));
+    return publicStory(await load(dir), language);
   });
 }
 
-function imageExtension(bytes: Uint8Array) {
-  if ([137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => bytes[index] === byte)) return "png";
-  if (bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255) return "jpg";
-  const signature = new TextDecoder().decode(bytes.subarray(0, 12));
-  if (signature.startsWith("RIFF") && signature.endsWith("WEBP")) return "webp";
-}
-
-async function upload(id: string, req: Request) {
+async function rollback(id: string, input: Record<string, unknown>, language: Language) {
   return exclusively(id, async () => {
     const dir = await storyDir(id);
-    const form = await req.formData();
-    const name = required(form.get("character"), 100, "Nama karakter");
-    if (/[\r\n\t]/.test(name)) throw new RequestError("Nama karakter harus satu baris.");
-    const file = form.get("image");
-    if (!(file instanceof File) || file.size < 12 || file.size > 8 * 1024 * 1024) {
-      throw new RequestError("Pilih gambar berukuran maksimal 8 MB.");
+    const current = await load(dir);
+    if (input.revision !== current.revision) throw new RequestError("Adegan sudah berubah. Muat ulang cerita.", 409);
+    const { previousTurn, pending } = current;
+    const names = await logEntries(dir);
+    const entry = logName(current.state.turn);
+    if (pending || previousTurn?.turn !== current.state.turn - 1 || names.at(-1) !== entry) {
+      throw new RequestError("Pilihan sebelumnya belum bisa dipulihkan untuk adegan ini.", 409);
     }
-    const contents = await file.arrayBuffer();
-    const ext = imageExtension(new Uint8Array(contents));
-    if (!ext) throw new RequestError("Format gambar harus PNG, JPEG, atau WebP.");
-    const images = await readImages(dir);
-    const previous = Object.hasOwn(images, name) ? images[name] : undefined;
-    const image = crypto.randomUUID() + "." + ext;
-    const gallery = join(dir, "characters");
-    await mkdir(gallery, { recursive: true });
-    await atomicWrite(join(gallery, image), contents);
-    try {
-      await atomicWrite(join(dir, "characters.json"), JSON.stringify({ ...images, [name]: image }, null, 2));
-    } catch (error) {
-      await rm(join(gallery, image), { force: true });
-      throw error;
-    }
-    if (previous && imagePattern.test(previous)) {
-      await rm(join(gallery, previous), { force: true }).catch(console.warn);
-    }
-    return { ...images, [name]: image };
+    await applyJournal(dir, {
+      documents: previousTurn.documents,
+      archivedTurn: { entry, archive: `undone-${entry.slice(0, -3)}-${crypto.randomUUID()}.md` },
+      log: { "index.md": logIndexDocument(names.slice(0, -1)) }
+    });
+    return publicStory(await load(dir), language);
   });
 }
 
@@ -960,7 +1024,8 @@ setInterval(() => { void cleanDeletedStories().catch(console.error); }, 60_000).
 const staticFiles: Record<string, string> = {
   "/scene-frame.js": "scene-frame.js",
   "/scene-leaves.svg": "scene-leaves.svg",
-  "/": "index.html", "/reader.js": "reader.js", "/story-brief.js": "story-brief.js", "/style.css": "style.css", "/peron-nol.webp": "peron-nol.webp",
+  "/": "index.html", "/reader.js": "reader.js", "/story-brief.js": "story-brief.js", "/i18n.js": "i18n.js", "/style.css": "style.css", "/peron-nol.webp": "peron-nol.webp",
+  "/story-recap.js": "story-recap.js",
   "/bookshelf/shadow-rack.svg": "bookshelf/shadow-rack.svg",
   "/bookshelf/shadow-preview.svg": "bookshelf/shadow-preview.svg",
   "/bookshelf/shadow-rack-mobile.svg": "bookshelf/shadow-rack-mobile.svg",
@@ -1011,6 +1076,7 @@ const app = {
     const url = new URL(req.url);
     const path = url.pathname;
     const method = req.method;
+    const language: Language = /^en(?:[-;,]|$)/i.test(req.headers.get("accept-language") ?? "") ? "en" : "id";
     const lan = server.hostname === lanHost;
     const origin = lan ? (url.origin === server.url.origin ? url.origin : undefined) : requestOrigin(req, url);
     if (!origin || (method === "POST" && req.headers.get("origin") !== origin)) {
@@ -1019,7 +1085,7 @@ const app = {
     if (lan) {
       const authorization = Buffer.from(req.headers.get("authorization") ?? "");
       if (authorization.length !== lanAuthorization.length || !timingSafeEqual(authorization, lanAuthorization)) {
-        return new Response("Masuk untuk membuka Rak Cerita.", {
+        return new Response(translate(language, "Masuk untuk membuka Rak Cerita."), {
           status: 401, headers: { "www-authenticate": 'Basic realm="Panggung Cerita"', "cache-control": "no-store" }
         });
       }
@@ -1027,7 +1093,7 @@ const app = {
     try {
       if (method === "GET" && path === "/scene-frame.html") {
         // This document runs in an opaque origin and only executes app-owned scripts.
-        const policy = `default-src 'none'; sandbox allow-scripts; frame-ancestors ${origin}; base-uri 'none'; form-action 'none'; script-src ${origin}/scene-frame.js ${origin}/vendor/gsap.js; style-src 'unsafe-inline' https://fonts.googleapis.com/css2; font-src ${origin}/fonts/ https://fonts.gstatic.com/s/; img-src ${origin}/api/stories/ ${origin}/scene-leaves.svg`;
+        const policy = `default-src 'none'; sandbox allow-scripts; frame-ancestors ${origin}; base-uri 'none'; form-action 'none'; script-src ${origin}/scene-frame.js ${origin}/vendor/gsap.js; style-src 'unsafe-inline' https://fonts.googleapis.com/css2; font-src ${origin}/fonts/ https://fonts.gstatic.com/s/; img-src ${origin}/scene-leaves.svg`;
         return new Response(Bun.file(join(import.meta.dir, "public/scene-frame.html")), { headers: {
           "content-security-policy": policy, "referrer-policy": "no-referrer", "x-content-type-options": "nosniff"
         } });
@@ -1062,6 +1128,14 @@ const app = {
       if (method === "GET" && agentModels) {
         return Response.json({ models: await listModels(agentFrom(agentModels[1])) });
       }
+      const agentLimits = path.match(/^\/api\/agents\/([a-z]+)\/limits$/);
+      if (method === "GET" && agentLimits) {
+        server.timeout(req, 20);
+        const groups = await readAgentLimits(agentFrom(agentLimits[1]), language);
+        return Response.json({ groups, checkedAt: new Date().toISOString() }, {
+          headers: { "cache-control": "no-store" }
+        });
+      }
       if (path === "/api/stories" && method === "GET") {
         const dirs = await readdir(root, { withFileTypes: true });
         const stories = await Promise.all(
@@ -1082,7 +1156,7 @@ const app = {
         return Response.json(recoveryAction === "restore" ? await restoreStory(archivedId) : await purgeStory(archivedId));
       }
       if (path === "/api/story-recommendations" && method === "POST") {
-        const result = await recommend(await req.json());
+        const result = await recommend(await req.json(), language);
         return Response.json(result, { status: "prompt" in result ? 202 : 200 });
       }
       if (path === "/api/stories" && method === "POST") {
@@ -1108,44 +1182,42 @@ const app = {
         try {
           if (agent !== "freebuff") server.timeout(req, 320);
           const result = await runAgent(agent, id, { mode: "new", title, premise, brief },
-            { pasted: input.freebuffResponse, model, opening: brief });
+            { pasted: input.freebuffResponse, model, opening: brief, language });
           if ("prompt" in result) return Response.json(result, { status: 202 });
           const { draft, session } = result;
           const generatedTitle = draft.bible!.match(/^# ([^\r\n]+)$/m)?.[1]?.trim().slice(0, 100);
-          return Response.json(await create(id, title ?? (generatedTitle || draft.scene.title), draft, session), { status: 201 });
+          return Response.json(await create(id, title ?? (generatedTitle || draft.scene.title), draft, session, language), { status: 201 });
         } catch (error) {
           await rm(join(root, ".agent-work", id), { recursive: true, force: true }).catch(console.warn);
           throw error;
         }
       }
-      const [, id, resource, asset] = path.match(/^\/api\/stories\/([^/]+)(?:\/([^/]+)(?:\/([^/]+))?)?$/) ?? [];
+      const [, id, resource] = path.match(/^\/api\/stories\/([^/]+)(?:\/([^/]+))?$/) ?? [];
       if (id) {
         if (method === "GET" && !resource) {
-          return Response.json(publicStory(await exclusively(id, async () => load(await storyDir(id)))));
+          return Response.json(publicStory(await exclusively(id, async () => load(await storyDir(id))), language));
         }
-        if (method === "POST" && resource === "delete" && !asset) return Response.json(await deleteStory(id));
-        if (method === "POST" && resource === "design" && !asset) {
+        if (method === "POST" && resource === "delete") return Response.json(await deleteStory(id));
+        if (method === "POST" && resource === "design") {
           const input = await req.json();
           if (input?.agent === "cursor") server.timeout(req, cursorDesignTimeoutMs * 2 / 1000 + 20);
-          const result = await designScene(id, input);
+          const result = await designScene(id, input, language);
           return Response.json(result, { status: "prompt" in result ? 202 : 200 });
         }
-        if (method === "POST" && resource === "turn" && !asset) {
-          const result = await turn(id, await req.json());
+        if (method === "POST" && resource === "turn") {
+          const result = await turn(id, await req.json(), language);
           return Response.json(result, { status: "prompt" in result ? 202 : 200 });
         }
-        if (method === "POST" && resource === "characters" && !asset) return Response.json(await upload(id, req));
-        if (method === "GET" && resource === "characters" && asset && imagePattern.test(asset)) {
-          const file = Bun.file(join(await storyDir(id), "characters", asset));
-          if (await file.exists()) return new Response(file, { headers: { "x-content-type-options": "nosniff" } });
+        if (method === "POST" && resource === "rollback") {
+          return Response.json(await rollback(id, await req.json(), language));
         }
       }
-      return Response.json({ error: "Tidak ditemukan." }, { status: 404 });
+      return Response.json({ error: translate(language, "Tidak ditemukan.") }, { status: 404 });
     } catch (error) {
-      if (error instanceof RequestError) return Response.json({ error: error.message }, { status: error.status });
-      if (error instanceof SyntaxError) return Response.json({ error: "Data permintaan tidak valid." }, { status: 400 });
+      if (error instanceof RequestError) return Response.json({ error: translateError(language, error.message) }, { status: error.status });
+      if (error instanceof SyntaxError) return Response.json({ error: translate(language, "Data permintaan tidak valid.") }, { status: 400 });
       console.error(error);
-      return Response.json({ error: "Gagal membaca atau menyimpan cerita. Cek log terminal." }, { status: 500 });
+      return Response.json({ error: translate(language, "Gagal membaca atau menyimpan cerita. Cek log terminal.") }, { status: 500 });
     }
   }
 };
