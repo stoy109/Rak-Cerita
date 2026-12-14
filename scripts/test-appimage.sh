@@ -15,6 +15,6 @@ grep -q cursor "$tmp/usage-help"
 test -x squashfs-root/usr/bin/panggung-cerita
 test -s "$lib/public/bookshelf.js"
 test -s "$lib/skills/genres/_fallback.id.md"
-PANGGUNG_DESKTOP_SMOKE=1 timeout 60s "$image" --appimage-extract-and-run | tee "$tmp/result"
+PANGGUNG_DESKTOP_SMOKE=1 timeout 60s "$tmp/squashfs-root/AppRun" | tee "$tmp/result"
 grep -q '^PANGGUNG_SMOKE_OK$' "$tmp/result"
 test -f "$XDG_DATA_HOME/id.panggungcerita.desktop/library/peron-nol/world_bible.md"
