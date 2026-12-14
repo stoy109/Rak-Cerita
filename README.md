@@ -28,17 +28,17 @@ Di **Peron Nol**, lo bisa coba dua giliran tanpa login. Di cerita buatan lo send
 
 ### Unduh aplikasi desktop
 
-Buka [Desktop installers di GitHub Actions](https://github.com/stoy109/Rak-Cerita/actions/workflows/desktop.yml), pilih run yang berhasil untuk tag **v1.0.0**, lalu cari **Artifacts** di bagian bawah. Login ke GitHub untuk mengunduh ZIP. Ekstrak arsip sesuai perangkat lo.
+Buka [GitHub Releases](https://github.com/stoy109/Rak-Cerita/releases/latest) dan pilih satu installer di bagian **Assets**, atau pakai tautan langsung di bawah. Lo bisa unduh tanpa login GitHub.
 
 | Sistem | File | Cara pakai |
 | --- | --- | --- |
-| Windows x64 | `Panggung-Cerita-Windows-x64-Setup.exe` | Jalankan installer untuk akun lo. |
-| Windows x64 | `Panggung-Cerita-Windows-x64-Installer.msi` | Alternatif untuk instalasi lewat Windows Installer. Pilih satu installer saja. |
-| Linux x64 | `Panggung-Cerita-x86_64.AppImage` | Beri izin eksekusi lalu buka. Lihat [petunjuk Linux](#desktop-linux-dengan-tauri-v2) kalau FUSE tidak tersedia. |
+| Windows x64 | [`Panggung-Cerita-Windows-x64-Setup.exe`](https://github.com/stoy109/Rak-Cerita/releases/latest/download/Panggung-Cerita-Windows-x64-Setup.exe) | Jalankan installer untuk akun lo. |
+| Windows x64 | [`Panggung-Cerita-Windows-x64-Installer.msi`](https://github.com/stoy109/Rak-Cerita/releases/latest/download/Panggung-Cerita-Windows-x64-Installer.msi) | Alternatif untuk instalasi lewat Windows Installer. Pilih satu installer saja. |
+| Linux x64 | `Panggung-Cerita-Linux-x64.AppImage` | Beri izin eksekusi lalu buka. Lihat [petunjuk Linux](#desktop-linux-dengan-tauri-v2) kalau FUSE tidak tersedia. |
 
 Bun dan CodexBar sudah ada di paket desktop. Di Windows, WebView2 diperlukan untuk tampilan. [WSL hanya dipakai untuk integrasi CodexBar](#windows-dan-cursor). Setelah aplikasi terbuka, pilih **Peron Nol → Buka buku → Baca cerita**. Kalau mau membuat cerita sendiri, [atur pencerita di Studio](#atur-studio).
 
-Setiap ZIP menyertakan `SHA256SUMS`. Di Linux, jalankan `sha256sum -c SHA256SUMS` dari folder hasil ekstraksi. Di Windows, gunakan `Get-FileHash *.exe, *.msi -Algorithm SHA256` di PowerShell dan cocokkan hasilnya. Installer Windows belum ditandatangani.
+Untuk verifikasi, unduh [SHA256SUMS](https://github.com/stoy109/Rak-Cerita/releases/latest/download/SHA256SUMS) ke folder yang sama. Di Linux, jalankan `sha256sum -c --ignore-missing SHA256SUMS`. Di PowerShell, jalankan `Get-FileHash .\Panggung-Cerita-Windows-x64-Setup.exe -Algorithm SHA256` (sesuaikan nama file untuk MSI) dan cocokkan hasilnya. Installer Windows belum ditandatangani.
 
 ### Versi web
 
@@ -156,16 +156,16 @@ Untuk distribusi offline CodexBar, sertakan arsip CLI asli dari [rilis v0.87.0](
 
 ## Desktop Linux dengan Tauri v2
 
-Bagikan satu file `dist-desktop/Panggung-Cerita-x86_64.AppImage`. Paket ini menyertakan Bun, CodexBar, aplikasi, font, panduan dan rak 3D. CLI pencerita seperti Cursor Agent dan Codex tetap perlu tersedia di PATH dan login untuk memakai AI. Demo Peron Nol bisa dibuka tanpa keduanya.
+Build lokal menghasilkan `dist-desktop/Panggung-Cerita-x86_64.AppImage`. Di GitHub Releases, file ini bernama `Panggung-Cerita-Linux-x64.AppImage`. Paket ini menyertakan Bun, CodexBar, aplikasi, font, panduan dan rak 3D. CLI pencerita seperti Cursor Agent dan Codex tetap perlu tersedia di PATH dan login untuk memakai AI. Demo Peron Nol bisa dibuka tanpa keduanya.
 
 Target build ini Linux x86_64 dengan GTK 3, WebKitGTK 4.1, libcurl dan glibc yang kompatibel dengan mesin build. Build GitHub Actions memakai Ubuntu 24.04. Untuk menjalankan file dari terminal:
 
 ```sh
-chmod +x Panggung-Cerita-x86_64.AppImage
-./Panggung-Cerita-x86_64.AppImage
+chmod +x Panggung-Cerita-Linux-x64.AppImage
+./Panggung-Cerita-Linux-x64.AppImage
 ```
 
-Jika FUSE tidak tersedia, gunakan `./Panggung-Cerita-x86_64.AppImage --appimage-extract-and-run`.
+Jika FUSE tidak tersedia, gunakan `./Panggung-Cerita-Linux-x64.AppImage --appimage-extract-and-run`.
 
 Di Windows, cerita desktop ada di `%APPDATA%\id.panggungcerita.desktop\library`. Di Linux, aplikasi menyimpan cerita di `$XDG_DATA_HOME/id.panggungcerita.desktop/library` (default `~/.local/share/id.panggungcerita.desktop/library`). Data web tetap terpisah. Server desktop hanya mendengarkan loopback pada port 30471 atau port kosong jika port itu terpakai. Port berbeda punya preferensi browser sendiri. Hanya satu proses desktop yang dapat membuka direktori data yang sama.
 
@@ -186,13 +186,11 @@ Versi web tetap dapat dijalankan secara terpisah dengan `bun run start` atau `bu
 
 ### Build otomatis saat push tag
 
-Workflow `.github/workflows/desktop.yml` berjalan untuk semua tag dan bisa dijalankan manual lewat **Actions → Desktop installers → Run workflow**. Gunakan tag seperti `v1.2.3` supaya versi installer Windows mengikuti tag. Tag lain tetap membangun paket memakai versi dari tauri.conf.json. Workflow hanya membaca repo. Tidak ada publikasi otomatis ke GitHub Releases.
+Setiap push tag menjalankan [Desktop installers](https://github.com/stoy109/Rak-Cerita/actions/workflows/desktop.yml). Gunakan tag seperti `v1.2.3` supaya versi installer Windows mengikuti tag. Tag lain memakai versi dari tauri.conf.json.
 
-Setelah kedua job sukses, unduh dua arsip di **Actions → Desktop installers → run → Artifacts**. Masing-masing menyertakan SHA256SUMS.
+Job Linux menguji versi web dan membuka demo di Xvfb. Job Windows menguji demo dari hasil ekstraksi MSI dan instalasi senyap NSIS. Setelah keduanya sukses, job publish memverifikasi commit tag serta checksum, lalu membuat GitHub Release berisi AppImage, EXE, MSI, SHA256SUMS dan catatan perubahan otomatis.
 
-- Linux x64 menghasilkan AppImage. Setelah ekstraksi ZIP, gunakan `chmod +x *.AppImage`.
-- Windows x64 menghasilkan NSIS Setup.exe dan WiX Installer.msi. Pilih salah satu. Keduanya menyertakan bun.exe dan membutuhkan WebView2. Installer dapat mengunduh WebView2 saat belum tersedia. Installer belum ditandatangani.
-- Job Linux menjalankan tes web dan membuka demo di Xvfb. Job Windows memeriksa hasil ekstraksi administratif MSI dan instalasi senyap NSIS, lalu membuka demo dari kedua paket.
+Untuk menguji build tanpa publikasi, pilih **Run workflow** dan kosongkan `release_run`. Untuk menerbitkan tag yang sudah berhasil dibangun tetapi belum punya Release, jalankan workflow dari `main` dan isi `release_run` dengan ID run push tag yang masih punya artefak. Release yang sudah ada tidak ditimpa.
 
 ### Windows dan Cursor
 

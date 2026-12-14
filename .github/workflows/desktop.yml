@@ -3,12 +3,18 @@ on:
   push:
     tags: ['**']
   workflow_dispatch:
+    inputs:
+      release_run:
+        description: "Optional successful tag run ID to publish without rebuilding"
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: ${{ !inputs.release_run }}
     name: Build and test ${{ matrix.platform }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
@@ -69,3 +75,73 @@ jobs:
             dist-desktop/SHA256SUMS
           compression-level: 0
           if-no-files-found: error
+
+  publish:
+    needs: build
+    if: >-
+      always() && !cancelled() &&
+      ((github.event_name == 'push' && github.ref_type == 'tag' && needs.build.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+        inputs.release_run != '' && needs.build.result == 'skipped'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_RUN: ${{ inputs.release_run || github.run_id }}
+    steps:
+      - name: Verify tag and source workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GH_REPO/actions/runs/$SOURCE_RUN" > run.json
+          jq -e '.event == "push" and .path == ".github/workflows/desktop.yml"' run.json
+          if [[ "$SOURCE_RUN" != "$GITHUB_RUN_ID" ]]; then
+            jq -e '.conclusion == "success"' run.json
+          fi
+          tag=$(jq -r .head_branch run.json)
+          sha=$(jq -r .head_sha run.json)
+          [[ "$tag" != -* ]]
+          git check-ref-format "refs/tags/$tag"
+          ref=$(jq -rn --arg ref "refs/tags/$tag" '$ref|@uri')
+          test "$(gh api "repos/$GH_REPO/commits/$ref" --jq .sha)" = "$sha"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "NUMBER=$(jq -r .run_number run.json)" >> "$GITHUB_ENV"
+      - name: Download and verify all three installers
+        shell: bash
+        run: |
+          set -euo pipefail
+          for platform in Linux Windows; do
+            gh run download "$SOURCE_RUN" -n "Panggung-Cerita-$platform-x64-$NUMBER" -D "$platform"
+          done
+          verify() {
+            local dir=$1 name=$2
+            (cd "$dir" && grep -Fx -- "$(sha256sum "$name")" SHA256SUMS)
+          }
+          verify Linux Panggung-Cerita-x86_64.AppImage
+          verify Windows Panggung-Cerita-Windows-x64-Setup.exe
+          verify Windows Panggung-Cerita-Windows-x64-Installer.msi
+          mkdir release
+          mv Linux/Panggung-Cerita-x86_64.AppImage release/Panggung-Cerita-Linux-x64.AppImage
+          mv Windows/Panggung-Cerita-Windows-x64-{Setup.exe,Installer.msi} release/
+          cd release
+          sha256sum -- *.AppImage *.exe *.msi > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Publish installers with generated changelog
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > notes.md <<'NOTES'
+          **Panggung Cerita** — fiksi interaktif di Linux dan Windows. Buka **Peron Nol** untuk mencoba demo tanpa login.
+
+          - **Windows x64** — pilih Setup.exe atau Installer.msi. WebView2 diperlukan. Installer belum ditandatangani.
+          - **Linux x64** — unduh AppImage dan jalankan `chmod +x Panggung-Cerita-Linux-x64.AppImage`. Perlu GTK 3 dan WebKitGTK 4.1.
+          - Bun dan CodexBar sudah disertakan. Integrasi CodexBar bawaan Windows memakai WSL. CLI pencerita dan login masing-masing diperlukan untuk cerita AI.
+          - Unduh SHA256SUMS untuk memeriksa integritas installer.
+          NOTES
+          gh release create "$TAG" --verify-tag --title "Panggung Cerita $TAG" \
+            --notes-file notes.md --generate-notes release/*.AppImage release/*.exe release/*.msi release/SHA256SUMS
