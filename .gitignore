@@ -2,3 +2,11 @@
 /node_modules/
 /.env.local
 /.codex-attachments/
+
+/vendor/CodexBarCLI-*.tar.gz
+
+/.desktop-tools/
+/src-tauri/target/
+/dist-desktop/
+/src-tauri/gen/
+/src-tauri/panggung/

@@ -1,0 +1,74 @@
+name: Desktop installers
+on:
+  push:
+    tags: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux-x64
+            runner: ubuntu-24.04
+          - platform: Windows-x64
+            runner: windows-2025
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: '1.4.0'
+      - name: Install Linux build and test tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libxdo-dev squashfs-tools xvfb xauth
+      - name: Select Rust stable
+        run: rustup default stable
+      - name: Install locked packages
+        env:
+          PANGGUNG_SKIP_CODEXBAR: '1'
+        run: bun install --frozen-lockfile
+      - name: Verify web app
+        if: runner.os == 'Linux'
+        run: STORY_DIR="$(mktemp -d)" bun test --no-env-file ./*.test.ts
+      - name: Build installers with bundled runtimes
+        run: bun run desktop:build
+      - name: Launch AppImage and read demo
+        if: runner.os == 'Linux'
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run -a bun run desktop:test
+      - name: Test MSI contents and silent NSIS install
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/test-windows.ps1
+      - name: Generate checksums
+        shell: bash
+        run: |
+          cd dist-desktop
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            sha256sum -- *.exe *.msi > SHA256SUMS
+          else
+            sha256sum -- *.AppImage > SHA256SUMS
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: Panggung-Cerita-${{ matrix.platform }}-${{ github.run_number }}
+          path: |
+            dist-desktop/*.AppImage
+            dist-desktop/*.exe
+            dist-desktop/*.msi
+            dist-desktop/SHA256SUMS
+          compression-level: 0
+          if-no-files-found: error

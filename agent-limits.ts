@@ -86,3 +86,23 @@ export function antigravityLimits(reply: unknown, language: Language = "id"): Li
     return limits.length ? [{ name: label(name), limits }] : [];
   });
 }
+
+// CodexBar maps Cursor's split plan to secondary and tertiary. Primary is
+// overall usage, or a weekly window for accounts on a unified plan.
+export function cursorLimits(payload: unknown, language: Language = "id"): LimitGroup[] {
+  const rows = Array.isArray(payload) ? payload : [payload];
+  const row = rows.find(item => fields(item).provider === "cursor");
+  const usage = fields(fields(row).usage);
+  const percent = new Intl.NumberFormat(language, { maximumFractionDigits: 2 });
+  function bucket(key: string, name: string): LimitGroup[] {
+    const { usedPercent, resetsAt } = fields(usage[key]);
+    if (typeof usedPercent !== "number" || !Number.isFinite(usedPercent) || usedPercent < 0) return [];
+    return [{ name, limits: [{
+      label: translate(language, "Pemakaian"),
+      value: translate(language, "{0}% terpakai", percent.format(usedPercent)),
+      resetsAt: typeof resetsAt === "string" ? resetDate(Date.parse(resetsAt)) : undefined
+    }] }];
+  }
+  const split = [...bucket("secondary", "Cursor · Auto / Composer"), ...bucket("tertiary", translate(language, "API · Pihak ketiga"))];
+  return split.length ? split : bucket("primary", translate(language, "Kuota gabungan"));
+}

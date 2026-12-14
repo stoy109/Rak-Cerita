@@ -1,0 +1,1 @@
+Jaga genre dan nada yang sudah tertulis di bible. Semua komplikasi, motif NPC, dan twist harus masuk akal di dunia dan genre itu. Jangan menambah unsur lucu, aneh, atau acak yang tidak punya hubungan dengan konflik, tokoh, atau petunjuk yang sudah ada.

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Panggung Cerita",
+  "version": "1.0.0",
+  "identifier": "id.panggungcerita.desktop",
+  "app": {
+    "windows": [],
+    "security": { "capabilities": [] }
+  },
+  "bundle": { "active": false, "icon": ["icons/icon.png"] }
+}

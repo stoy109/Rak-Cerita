@@ -11,13 +11,14 @@ const peronDescription = "Satu menit setelah tengah malam, peron yang tak tercat
 const radians = degrees => degrees * Math.PI / 180;
 const byId = id => document.getElementById(id);
 
-function coverFor(story) {
+function coverFor(story, t) {
   const hash = Array.from(story.id).reduce((value, char) => (value * 31 + char.charCodeAt(0)) >>> 0, 0);
   const peron = story.id === "peron-nol";
   const colorIndex = ((hash ^ (hash >>> 16)) >>> 0) % (palettes.length - 1);
   const [color, ink, mark] = palettes[peron ? 0 : 1 + colorIndex];
   const cover = document.createElement("span");
   cover.className = "tome-cover";
+  if (peron) cover.classList.add("peron");
   cover.style.setProperty("--cover-color", color);
   cover.style.setProperty("--cover-ink", ink);
   cover.style.setProperty("--cover-mark", mark);
@@ -40,7 +41,7 @@ function coverFor(story) {
   }
   const imprint = document.createElement("span");
   imprint.className = "tome-mark";
-  imprint.textContent = peron ? "00:01" : story.turn > 0 ? "GILIRAN " + story.turn : "";
+  imprint.textContent = peron ? "00:01" : story.turn > 0 ? t("GILIRAN {0}", story.turn) : "";
   cover.append(title, lines, imprint);
   return { cover, color };
 }
@@ -88,7 +89,7 @@ export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, 
   function syncSelection() {
     const current = books[active];
     byId("shelf-title").textContent = current?.story.title ?? "";
-    byId("shelf-position").textContent = current ? t("{0} / {1} buku", active + 1, books.length) : "";
+    byId("shelf-position").textContent = !current ? "" : books.length === 1 ? t("1 buku") : t("{0} / {1} buku", active + 1, books.length);
     byId("shelf-hint").hidden = books.length < 2;
     byId("shelf-controls").hidden = books.length < 2;
     for (const [index, { anchor }] of books.entries()) {
@@ -102,8 +103,8 @@ export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, 
     if (root.hidden || !stage.clientWidth) return;
     const { clientWidth: w, clientHeight: h } = stage;
     const distance = compact.matches ? 550 : 1130;
-    const scale = Math.min(compact.matches ? w * .37 / 218 : w / 960, 1);
-    const spacing = compact.matches ? w * .28 : Math.min(w * .265, 376);
+    const scale = Math.min(compact.matches ? w * .37 / 218 : w / 710, 1);
+    const spacing = compact.matches ? w * .28 : Math.min(w * .313, 376);
     camera.position.z = distance;
     camera.aspect = w / h;
     camera.fov = 2 * Math.atan(h / (2 * distance)) * 180 / Math.PI;
@@ -150,7 +151,7 @@ export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, 
     scene.clear();
     books = stories.map((story, index) => {
       const anchor = document.createElement("a");
-      const { cover, color } = coverFor(story);
+      const { cover, color } = coverFor(story, t);
       anchor.className = "shelf-tome";
       anchor.href = storyHref(story.id);
       anchor.setAttribute("aria-label", t("Buka buku {0}", story.title));
@@ -180,11 +181,20 @@ export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, 
     const thumbnail = anchor.getBoundingClientRect();
     const description = previewText(story, t);
     byId("book-title").textContent = story.title;
+    const chips = [story.turn == null ? "" : t("Giliran {0}",story.turn),
+      story.rating && t({pg13:"PG-13",dewasa:"Dewasa","semua-umur":"Semua umur"}[story.rating]),
+      story.pacing && t({seimbang:"Seimbang","slow-burn":"Slow burn","sat-set":"Sat-set"}[story.pacing])];
+    byId("book-meta").replaceChildren(...chips.filter(Boolean).map(text=>{
+      const chip=document.createElement("span");
+      chip.className="chip";
+      chip.textContent=text;
+      return chip;
+    }));
     byId("book-context").textContent = story.id === "peron-nol" ? t("Horor urban") : story.location || "";
     byId("book-description").textContent = description;
     byId("book-description-mobile").textContent = description;
-    byId("book-cover-inset").replaceChildren(coverFor(story).cover);
-    jacket.replaceChildren(coverFor(story).cover);
+    byId("book-cover-inset").replaceChildren(coverFor(story, t).cover);
+    jacket.replaceChildren(coverFor(story, t).cover);
     read.href = storyHref(story.id);
     status.textContent = "";
     origin = anchor;
@@ -197,7 +207,8 @@ export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, 
     const dx = (thumbnail.left + thumbnail.width / 2) - (target.left + target.width / 2);
     const dy = (thumbnail.top + thumbnail.height / 2) - (target.top + target.height / 2);
     const scale = thumbnail.height / target.height;
-    const pages = spread.querySelectorAll(".book-left, .book-right");
+    const inside = spread.querySelector(".book-left");
+    const page = spread.querySelector(".book-right");
     const surroundings = preview.querySelectorAll(".preview-header,.preview-shadow,.book-actions,.book-description-mobile");
     preview.dataset.animating = "";
     origin.classList.add("preview-origin");
@@ -206,12 +217,20 @@ export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, 
       onReverseComplete: () => preview.close()
     });
     opening
-      .fromTo(panel, { "--preview-wash": "0%" }, { "--preview-wash": "100%", duration: .27 }, 0)
-      .fromTo(spread, { x: dx, y: dy, scale, transformOrigin: "75% 50%" }, { x: 0, y: 0, scale: 1, duration: .24, ease: "power2.out" }, 0)
-      .fromTo(jacket, { visibility: "visible", autoAlpha: 1, rotateY: 0, rotateZ: -5 }, { rotateY: -178, rotateZ: 0, duration: .30, ease: "power2.inOut" }, .20)
-      .fromTo(pages, { opacity: 0 }, { opacity: 1, duration: .21 }, .25)
-      .fromTo(surroundings, { opacity: 0 }, { opacity: 1, duration: .22 }, .27)
-      .set(jacket, { autoAlpha: 0 }, .50);
+      .fromTo(panel, { "--preview-wash": "0%" }, { "--preview-wash": "100%", duration: .48 }, 0)
+      .fromTo(spread, {
+        x: dx, y: dy, scaleX: thumbnail.width / target.width, scaleY: scale,
+        rotation: -4, transformOrigin: "75% 50%"
+      }, { x: 0, y: 0, scaleX: 1, scaleY: 1, rotation: 0, duration: .56, ease: "power3.out" }, 0)
+      // The jacket and its inside face rotate around the same spine.
+      .fromTo(jacket, { autoAlpha: 1, rotationY: 0 },
+        { rotationY: -188, duration: .58, ease: "power2.inOut" }, .16)
+      .fromTo(inside, { rotationY: 180 },
+        { rotationY: -8, duration: .58, ease: "power2.inOut" }, .16)
+      .fromTo(page, { opacity: 0, rotationY: 0 },
+        { opacity: 1, rotationY: 7, duration: .32, ease: "power2.out" }, .18)
+      .fromTo(surroundings, { opacity: 0 }, { opacity: 1, duration: .31 }, .37)
+      .set(jacket, { autoAlpha: 0 }, .74);
   }
 
   function closePreview() {
@@ -220,6 +239,7 @@ export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, 
     request++;
     if (entering) {
       entering.kill();
+      window.gsap?.set(panel, { opacity: 1 });
       window.gsap?.set(spread, { x: 0, y: 0, scale: 1, transformOrigin: "75% 50%" });
       entering = undefined;
     }
@@ -268,14 +288,37 @@ export function createBookshelf({ storyHref, loadStory, showStory, deleteStory, 
         preview.close();
         showStory(story);
       };
-      if (!window.gsap || motion.matches) finish();
+      if (motion.matches) finish();
+      else if (document.startViewTransition) {
+        opening?.progress(1).pause();
+        const page = spread.querySelector(".book-right").getBoundingClientRect();
+        const root = document.documentElement;
+        // Keep the starting frame on screen even if the reader scrolled past the book.
+        const x = Math.min(innerWidth - 1, Math.max(0, page.left));
+        const y = Math.min(innerHeight - 1, Math.max(0, page.top));
+        const right = innerWidth - x;
+        const bottom = Math.max(0, innerHeight - Math.max(y + 1, page.bottom));
+        root.style.setProperty("--page-frame", `inset(${y}px ${right}px ${bottom}px ${x}px)`);
+        root.classList.add("entering-story");
+        try {
+          const transition = document.startViewTransition(() => {
+            if (token === request && preview.open && !closing) finish();
+          });
+          await transition.finished;
+        } finally {
+          root.classList.remove("entering-story");
+          root.style.removeProperty("--page-frame");
+        }
+      }
+      else if (!window.gsap) finish();
       else {
         opening?.progress(1).pause();
         preview.dataset.animating = "";
         const bounds = spread.getBoundingClientRect();
-        const zoom = Math.max(preview.clientWidth / bounds.width, preview.clientHeight / bounds.height) * 1.85;
+        const zoom = Math.max(preview.clientWidth / bounds.width, preview.clientHeight / bounds.height) * 1.12;
         entering = window.gsap.timeline({ onComplete: finish })
-          .to(spread, { scale: zoom, transformOrigin: "68% 50%", duration: .48, ease: "power3.inOut" }, 0)
+          .to(spread, { scale: zoom, transformOrigin: "68% 50%", duration: .56, ease: "power3.inOut" }, 0)
+          .to(panel, { opacity: 0, duration: .26 }, .30)
           .to(preview.querySelectorAll(".preview-header,.book-actions,.book-description-mobile"), { opacity: 0, duration: .18 }, 0);
       }
     } catch (error) {

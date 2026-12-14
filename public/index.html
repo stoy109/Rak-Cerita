@@ -2,15 +2,40 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#111111">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#141128">
   <title>Panggung Cerita</title>
   <link rel="stylesheet" href="/style.css">
+  <link rel="stylesheet" href="/nocturne.css">
   <script src="/vendor/gsap.js" defer></script>
   <script src="/vendor/scroll-trigger.js" defer></script>
   <script src="/reader.js" type="module"></script>
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 4l9 16H3zM12 10v4M12 17.2v.01"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-retry" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5"/></symbol>
+    <symbol id="i-notes" viewBox="0 0 24 24"><path d="M6 3h9l3 3v15H6zM9 11h6M9 15h6"/></symbol>
+    <symbol id="i-studio" viewBox="0 0 24 24"><circle cx="16" cy="8" r="2.5"/><circle cx="8" cy="16" r="2.5"/><path d="M4 8h9M19 8h1M4 16h1M11 16h9"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 6L4 11l5 5M4 11h9a5 5 0 0 1 0 10h-4"/></symbol>
+    <symbol id="i-log" viewBox="0 0 24 24"><path d="M8 6h12M8 12h12M8 18h12M4 6v.01M4 12v.01M4 18v.01"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 0 1 2-2h9"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M21 3L10 14M21 3l-7 18-4-8-8-4z"/></symbol>
+    <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20l4-1L19 8a2.1 2.1 0 0 0-3-3L5 16zM14 7l3 3"/></symbol>
+    <symbol id="i-paste" viewBox="0 0 24 24"><path d="M9 4h6v3H9zM7 6H6a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-1M9 12h6M9 16h4"/></symbol>
+    <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M4 7h3c5 0 5 10 10 10h3M4 17h3c1.5 0 2.6-.8 3.5-2M13.5 9c1-1.2 2.3-2 3.5-2h3M17 4l3 3-3 3M17 14l3 3-3 3"/></symbol>
+    <symbol id="i-tempo-balanced" viewBox="0 0 24 24"><path d="M4 9h16M4 15h16"/></symbol>
+    <symbol id="i-tempo-slow" viewBox="0 0 24 24"><path d="M3 19C10 19 13 18 15 14S18 6 21 4"/></symbol>
+    <symbol id="i-tempo-fast" viewBox="0 0 24 24"><path d="M13 3L5 13h6l-1 8 8-10h-6z"/></symbol>
+  </svg>
   <a class="skip" href="#main-content">Ke konten</a>
   <div id="scene-transition" class="scene-transition" aria-hidden="true"></div>
   <div id="design-transition" aria-hidden="true" hidden></div>
@@ -26,19 +51,24 @@
         <a href="/" id="collection-link">Rak cerita</a>
         <button type="button" id="open-notes" class="menu notes-trigger" aria-label="Catatan cerita"
           aria-haspopup="dialog" aria-controls="notes-dialog" hidden>
-          <i class="notes-icon" aria-hidden="true"></i><span>Catatan cerita</span>
+          <svg class="icon" aria-hidden="true"><use href="#i-notes"/></svg><span>Catatan cerita</span>
         </button>
         <button type="button" id="open-drawer" class="menu" aria-haspopup="dialog" aria-expanded="false" aria-controls="drawer">
-          <i class="menu-icon" aria-hidden="true"></i> Studio
+          <svg class="icon" aria-hidden="true"><use href="#i-studio"/></svg> Studio
         </button>
       </nav>
     </div>
   </header>
 
   <main id="main-content" tabindex="-1">
-    <p id="main-status" class="status main-status" role="status">Memuat cerita…</p>
+    <p id="main-status" class="status main-status" role="status">Memuat cerita…</p><button type="button" id="main-retry" hidden>Coba lagi</button>
     <section id="dashboard" class="dashboard" aria-labelledby="library-title" hidden>
+      <div class="shelf-intro">
       <h1 id="library-title">Rak cerita</h1>
+        <button type="button" id="library-new" class="library-create" aria-haspopup="dialog" aria-controls="story-creator">
+          <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> Buat cerita
+        </button>
+      </div>
       <div id="bookshelf" class="bookshelf" hidden>
         <div class="shelf-stage">
           <picture class="shelf-shadow" aria-hidden="true">
@@ -59,9 +89,6 @@
         <p id="shelf-hint" class="shelf-hint">Geser tumpukan untuk pilih buku</p>
       </div>
       <div class="library-tools">
-        <button type="button" id="library-new" class="library-create" aria-haspopup="dialog" aria-controls="story-creator">
-          <i class="plus-icon" aria-hidden="true"></i> Buat cerita
-        </button>
         <button type="button" id="library-recovery" class="library-create" aria-haspopup="dialog" aria-controls="recovery-dialog">Folder pemulihan</button>
         <details id="library-index">
           <summary>Daftar cerita <span id="collection-count"></span></summary>
@@ -83,7 +110,7 @@
           <h1 id="scene-title" tabindex="-1"></h1>
           <p class="scene-meta" id="scene-meta"></p>
         </div>
-        <a class="down" href="#story-body">Baca adegan <i aria-hidden="true"></i></a>
+        <a class="down" href="#story-body">Baca adegan <svg class="icon" aria-hidden="true"><use href="#i-chevron-down"/></svg></a>
       </header>
       <div class="story-body" id="story-body">
         <div class="reader-context">
@@ -93,16 +120,44 @@
         <div class="scene-exit" id="scene-exit">
           <section class="actions reader-inner" aria-labelledby="decision">
             <h2 id="decision" tabindex="-1">Mau ngapain?</h2>
-            <p id="confirm-copy" hidden></p>
+<section id="turn-processing" class="turn-processing" role="status" hidden>
+  <p id="turn-processing-title" class="processing-title">GM lagi nulis…</p>
+  <p id="turn-processing-note" class="muted"></p>
+  <p id="turn-echo" class="turn-echo" hidden></p>
+  <p class="processing-meta"><span id="turn-elapsed" aria-hidden="true">0:00</span> <span id="turn-agent"></span></p>
+</section>
+<section id="reader-banner" class="banner" role="status" hidden>
+  <svg class="icon" aria-hidden="true"><use href="#i-info"/></svg>
+  <div><strong id="reader-banner-title"></strong><p id="reader-banner-body"></p></div>
+  <div class="banner-actions"><button type="button" id="reader-retry">Coba lagi</button></div>
+</section>
+<p class="banner" data-tone="warning" id="confirm-copy" hidden></p>
             <div id="choices" class="choices"></div>
             <form id="action-form" hidden>
+<fieldset id="action-fieldset">
               <label for="action">Tindakan lain</label>
-              <textarea id="action" name="action" rows="3" maxlength="2000" required placeholder="Aku… · status · recap · ooc: pertanyaan"></textarea>
-              <button type="submit" class="primary">Kirim aksi</button>
-            </form>
-            <button type="button" id="undo-turn" aria-haspopup="dialog" aria-controls="undo-turn-dialog" hidden>Kembali ke pilihan sebelumnya</button>
+              <textarea id="action" name="action" rows="3" maxlength="2000" required placeholder="Aku… atau pakai perintah di bawah."></textarea>
+<div id="command-bar" class="command-bar" role="group" aria-label="Perintah cepat">
+  <button type="button" class="chip" data-command="status">status</button>
+  <button type="button" class="chip" data-command="recap">recap</button>
+  <button type="button" class="chip" data-command="ooc">ooc:</button>
+  <button type="button" class="chip" data-command="pace" aria-expanded="false" aria-controls="pace-options">pace:</button>
+  <details id="command-help" class="command-help"><summary class="quiet">Apa ini?</summary><dl><dt>status</dt><dd>cek kondisi dan tekanan</dd><dt>recap</dt><dd>rangkum kejadian terakhir</dd><dt>ooc:</dt><dd>tanya GM di luar cerita</dd><dt>pace:</dt><dd>ganti tempo cerita</dd></dl></details>
+</div>
+<div id="pace-options" class="command-bar" role="group" aria-label="Pilih tempo" hidden>
+  <button type="button" class="chip" data-pace="seimbang" aria-pressed="false">Seimbang</button> <button type="button" class="chip" data-pace="slow-burn">Slow burn</button><button type="button" class="chip" data-pace="sat-set">Sat-set</button>
+</div>
+<button type="submit" class="primary"><svg class="icon" aria-hidden="true"><use href="#i-send"/></svg>Kirim aksi</button> <small class="field-hint">Ctrl+Enter buat kirim</small>
+            </fieldset>
+</form>
+<section id="command-result" class="command-result" role="region" aria-labelledby="command-result-title" tabindex="-1" data-kind="status" hidden>
+  <header><h3 id="command-result-title"></h3><button type="button" id="command-result-close" class="quiet" aria-label="Tutup hasil"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></header>
+  <div id="command-result-body"></div>
+</section>
+<div class="scene-tools"><button type="button" class="quiet" id="undo-turn" aria-haspopup="dialog" aria-controls="undo-turn-dialog" hidden>Kembali ke pilihan sebelumnya</button>
             <p class="muted" id="agent-note"></p>
             <p class="status" id="turn-status" role="status"></p>
+            <button type="button" class="quiet" id="open-story-log" aria-haspopup="dialog" aria-controls="story-log-dialog">Log cerita</button><button class="quiet" type="button" id="design-redo" hidden>Desain ulang adegan</button></div>
           </section>
         </div>
       </div>
@@ -132,7 +187,7 @@
         <div id="book-spread" class="book-spread">
           <div class="book-left" aria-hidden="true"><div id="book-cover-inset"></div></div>
           <div class="book-right">
-            <p id="book-context" class="book-context"></p>
+            <div id="book-meta" aria-label="Info cerita"></div><p id="book-context" class="book-context"></p>
             <h1 id="book-title"></h1>
             <p id="book-description"></p>
           </div>
@@ -161,10 +216,10 @@
   <dialog id="recovery-dialog" aria-labelledby="recovery-title">
     <header class="recovery-header">
       <h1 id="recovery-title" tabindex="-1">Folder pemulihan</h1>
-      <form method="dialog"><button type="submit" class="close" aria-label="Tutup folder pemulihan" autofocus></button></form>
+      <form method="dialog"><button type="submit" class="close" aria-label="Tutup folder pemulihan" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>
     </header>
     <p class="muted">Buku dihapus permanen 30 hari setelah dikeluarkan dari rak.</p>
-    <p id="recovery-status" class="status" role="status"></p>
+    <p id="recovery-status" class="status" role="status"></p><button type="button" id="recovery-retry" hidden>Coba lagi</button>
     <ul id="recovery-list"></ul>
   </dialog>
 
@@ -181,34 +236,44 @@
   <dialog id="notes-dialog" class="state" aria-labelledby="notes-title" closedby="any">
     <div class="drawer-header">
       <h2 id="notes-title">Catatan cerita</h2>
-      <form method="dialog"><button type="submit" class="close" aria-label="Tutup catatan cerita" autofocus></button></form>
+      <form method="dialog"><button type="submit" class="close" aria-label="Tutup catatan cerita" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>
     </div>
     <div id="state-data"></div>
+  </dialog>
+
+  <dialog id="story-log-dialog" aria-labelledby="story-log-title">
+    <div class="drawer-header">
+      <h1 id="story-log-title">Log cerita</h1>
+      <form method="dialog"><button type="submit" class="close" aria-label="Tutup log cerita" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>
+    </div>
+    <p id="story-log-status" class="status" role="status"></p>
+    <ol id="story-log-entries" role="list" reversed></ol>
   </dialog>
 
   <dialog id="story-creator" aria-labelledby="creator-title">
     <div class="creator-header">
       <h2 id="creator-title">Buat cerita</h2>
       <form method="dialog">
-        <button type="submit" id="creator-close" class="close" aria-label="Tutup Buat cerita"></button>
+        <button type="submit" id="creator-close" class="close" aria-label="Tutup Buat cerita"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
       </form>
     </div>
     <div id="creator-modes" class="creator-modes">
       <h3>Mau mulai dari mana?</h3>
       <div class="creator-options">
         <button type="button" class="creator-option" id="creator-guided">
-          <span class="creator-mark mark-guide" aria-hidden="true"></span>
+          <svg class="icon" aria-hidden="true"><use href="#i-pen"/></svg>
           <span>Dipandu<small>Tulis premis, lalu pilih gaya main.</small></span>
-          <i class="arrow-icon" aria-hidden="true"></i>
+          <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg>
         </button>
         <button type="button" class="creator-option" id="creator-prompt">
-          <span class="creator-mark mark-prompt" aria-hidden="true"></span>
+          <svg class="icon" aria-hidden="true"><use href="#i-paste"/></svg>
           <span>Tempel prompt<small>Kirim satu brief panjang yang udah lu siapin.</small></span>
-          <i class="arrow-icon" aria-hidden="true"></i>
+          <svg class="icon" aria-hidden="true"><use href="#i-arrow-right"/></svg>
         </button>
       </div>
     </div>
     <form id="create-form" aria-labelledby="creator-title" hidden>
+<div class="creator-body"><fieldset id="create-fieldset">
       <div id="creator-progress" class="creator-progress" hidden>
         <progress id="creator-meter" aria-label="Progres menyusun cerita"></progress>
         <span id="creator-step-label"></span>
@@ -227,10 +292,25 @@
           <p class="status" id="creator-model-status" role="status"></p>
         </div>
       </div>
+      </fieldset>
+</div>
+      <div class="creator-footer">
+      <section id="creating-panel" hidden role="status"><strong id="creating-title">Lagi nyusun dunia dan pembuka…</strong>
+        <p id="creating-note">Biasanya 1–4 menit. Jangan tutup tab ini.</p><time aria-hidden="true" id="creating-elapsed"></time></section>
+      <div id="creator-error" class="banner" data-tone="danger" role="alert" hidden>
+        <svg class="icon" aria-hidden="true"><use href="#i-alert"/></svg>
+        <div><strong id="creator-error-title"></strong><p id="creator-error-body"></p></div>
+        <div class="banner-actions">
+          <button type="button" id="creator-retry">Coba lagi</button>
+          <button type="button" class="quiet" id="creator-error-close">Tutup</button>
+        </div>
+      </div>
+      <p id="creator-summary" class="muted"></p>
       <p class="status" id="creator-status" role="status"></p>
       <div class="creator-actions">
         <button type="button" id="creator-back">Kembali</button>
         <button type="submit" class="primary" id="creator-next">Lanjut</button>
+      </div>
       </div>
     </form>
   </dialog>
@@ -238,44 +318,41 @@
   <dialog id="drawer" aria-labelledby="drawer-title" closedby="any">
     <div class="drawer-header">
       <h2 id="drawer-title">Studio</h2>
-      <form method="dialog"><button type="submit" class="close" aria-label="Tutup studio" autofocus></button></form>
+      <form method="dialog"><button type="submit" class="close" aria-label="Tutup studio" autofocus><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button></form>
     </div>
     <p class="status" id="drawer-status" role="status"></p>
 
-    <section class="drawer-section" aria-labelledby="language-title">
-      <h3 id="language-title">Bahasa</h3>
-      <label for="app-language">Bahasa tampilan dan prompt</label>
-      <select id="app-language" aria-describedby="language-help">
-        <option value="id" lang="id">Bahasa Indonesia</option>
-        <option value="en" lang="en">English</option>
-      </select>
-      <p class="muted" id="language-help">Cerita baru mengikuti pilihan ini. Cerita yang sedang berjalan tetap memakai bahasanya sendiri.</p>
-    </section>
-
-    <section class="drawer-section" id="freebuff-step" hidden>
+<section class="drawer-section" id="freebuff-step" hidden>
       <h3>Giliran Freebuff</h3>
       <p class="muted">Buka Freebuff di terminal. Kirim prompt ini, lalu tempel blok JSON dari balasannya.</p>
       <form id="freebuff-form">
-        <label for="freebuff-prompt">Prompt untuk Freebuff</label>
+<fieldset id="freebuff-fieldset">
+        <label for="freebuff-prompt"><span class="step">1</span> Salin prompt</label>
         <textarea id="freebuff-prompt" rows="4" readonly></textarea>
         <button type="button" id="freebuff-copy" command="--copy" commandfor="freebuff-prompt">Salin prompt</button>
         <p class="status" id="freebuff-copy-status" role="status"></p>
-        <label for="freebuff-response">Balasan JSON</label>
+        <h3><span class="step">2</span> Kirim ke Freebuff</h3><p class="muted">Buka Freebuff di terminal, tempel prompt, tunggu jawabannya.</p>
+        <label for="freebuff-response"><span class="step">3</span> Tempel balasan JSON</label>
         <textarea id="freebuff-response" name="response" rows="5" required maxlength="256000" spellcheck="false"></textarea>
         <button type="submit" class="primary">Pakai balasan</button>
         <button type="button" id="freebuff-cancel">Batalkan</button>
         <p class="status" id="freebuff-status" role="status"></p>
-      </form>
+      </fieldset>
+</form>
     </section>
-
-    <section class="drawer-section">
+  <div id="drawer-tabs" class="drawer-tabs" role="tablist" aria-label="Pengaturan Studio">
+    <button role="tab" id="tab-narrator" aria-controls="panel-narrator" aria-selected="true">Pencerita</button>
+    <button role="tab" id="tab-designer" aria-controls="panel-designer" aria-selected="false" tabindex="-1">Designer</button>
+    <button role="tab" id="tab-limits"   aria-controls="panel-limits"   aria-selected="false" tabindex="-1">Limit</button>
+    <button role="tab" id="tab-language" aria-controls="panel-language" aria-selected="false" tabindex="-1">Bahasa</button>
+  </div>
+    <div id="panel-narrator" role="tabpanel" aria-labelledby="tab-narrator" tabindex="0"><section class="drawer-section">
       <h3>Cerita</h3>
       <label for="stories">Cerita aktif</label>
       <select id="stories" name="story"></select>
       <button type="button" id="studio-new" class="studio-new" aria-haspopup="dialog" aria-controls="story-creator">Buat cerita baru</button>
     </section>
-
-    <section class="drawer-section">
+<section class="drawer-section">
       <h3>Pencerita</h3>
       <label for="agents">Pencerita untuk giliran berikutnya</label>
       <select id="agents" name="agent"></select>
@@ -289,9 +366,9 @@
         </div>
         <p class="status" id="model-status" role="status"></p>
       </div>
-    </section>
+    </section></div>
 
-    <section class="drawer-section">
+    <div id="panel-designer" role="tabpanel" aria-labelledby="tab-designer" tabindex="0" hidden><section class="drawer-section">
       <h3>Designer adegan</h3>
       <label for="design-agents">Agent visual</label>
       <select id="design-agents" name="design-agent"></select>
@@ -304,20 +381,38 @@
         </div>
         <p class="status" id="design-model-status" role="status"></p>
       </div>
-      <button id="design-now" type="button" class="studio-new" disabled>Desain adegan ini</button>
-      <p id="design-status" class="status" role="status"></p>
-    </section>
+      <button id="design-now" type="button" class="studio-new primary" disabled>Desain adegan ini</button>
+      <p id="design-help" class="field-hint"></p><p id="design-status" class="status" role="status"></p>
+    </section></div>
 
-    <section class="drawer-section" aria-labelledby="agent-limits-title">
+    <div id="panel-limits" role="tabpanel" aria-labelledby="tab-limits" tabindex="0" hidden><section class="drawer-section" aria-labelledby="agent-limits-title">
       <h3 id="agent-limits-title">Limit agent</h3>
       <label for="limit-agent">Agent yang dicek</label>
       <select id="limit-agent" aria-describedby="limit-help"></select>
       <p id="limit-help" class="muted"></p>
       <p id="limit-source" class="limit-source"></p>
-      <button type="button" id="check-limit" class="studio-new">Cek limit</button>
+      <button type="button" id="check-limit" class="studio-new primary">Cek limit</button>
       <p id="limit-status" class="status" role="status"></p>
       <div id="limit-results"></div>
-    </section>
+      <details id="cursor-manual" hidden>
+        <summary>Isi pemakaian dari dashboard</summary>
+        <p class="muted">Masukkan persen terpakai. Angka manual hilang saat halaman dimuat ulang.</p>
+        <div class="cursor-inputs">
+          <label>Auto / Composer (%)<input type="number" id="cursor-auto" min="0" max="100" step="any" placeholder="—"></label>
+          <label>API (%)<input type="number" id="cursor-api" min="0" max="100" step="any" placeholder="—"></label>
+        </div>
+      </details>
+    </section></div>
+
+    <div id="panel-language" role="tabpanel" aria-labelledby="tab-language" tabindex="0" hidden><section class="drawer-section" aria-labelledby="language-title">
+      <h3 id="language-title">Bahasa</h3>
+      <label for="app-language">Bahasa tampilan dan prompt</label>
+      <select id="app-language" aria-describedby="language-help">
+        <option value="id" lang="id">Bahasa Indonesia</option>
+        <option value="en" lang="en">English</option>
+      </select>
+      <p class="muted" id="language-help">Cerita baru mengikuti pilihan ini. Cerita yang sedang berjalan tetap memakai bahasanya sendiri.</p>
+    </section></div>
   </dialog>
 </body>
 </html>

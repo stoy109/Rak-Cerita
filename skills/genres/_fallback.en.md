@@ -1,0 +1,1 @@
+Keep the genre and tone already written in the bible. Every complication, NPC motive, and twist must make sense in that world and genre. Do not add funny, strange, or random elements unrelated to the conflict, characters, or clues already established.

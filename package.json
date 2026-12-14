@@ -1,8 +1,14 @@
 {
-  "name": "peron-nol",
+  "name": "panggung-cerita",
   "private": true,
   "type": "module",
   "scripts": {
+    "postinstall": "bun --no-env-file scripts/codexbar.ts",
+    "setup:codexbar": "bun --no-env-file scripts/codexbar.ts --retry",
+    "test": "bun test",
+    "desktop:dev": "bun --no-env-file scripts/desktop.ts dev",
+    "desktop:build": "bun --no-env-file scripts/desktop.ts build",
+    "desktop:test": "bash scripts/test-appimage.sh",
     "start": "bun server.ts",
     "dev": "bun --watch server.ts"
   },

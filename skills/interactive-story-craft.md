@@ -49,7 +49,7 @@ Background, one strength, one weakness, core conflict, and stakes.
 Stats, inventory, relationships for each key NPC, flags, and clocks for factions or threats.
 
 ## Aturan Main
-Turn loop, prose bans, canon, recap format, and status / recap / ooc: commands.
+Turn loop, prose bans, canon, recap format, and status / recap / ooc: / pace: commands.
 ```
 
 ## 2. Choice design
@@ -61,7 +61,7 @@ Every turn, offer **2–4 numbered options plus a free-text invitation**. Option
 - The player has a basis to choose: telegraph likely cost, risk, or tone. Do not hide the only deadly path as a blank "explore the canyon."
 - No fake choices (two labels, one outcome). Rare cosmetic choices (name, look) are fine if labeled as such.
 - Deadly or irreversible moves: escalate and confirm ("the beast is already turning—still attack?") so the player opts in.
-- Write 200–400 words per turn, then give the player something to do.
+- Use the active pace’s word target, then give the player something to do.
 
 ## 3. Branching structures
 
@@ -70,7 +70,7 @@ For a long bot-run story, do not grow a pure time cave (every choice splits fore
 - **Branch-and-bottleneck:** scenes diverge, then rejoin around shared events, with **state** carrying the difference.
 - **Delayed branching / quality-based state:** early choices raise or lower stats, flags, and relationships that gate or color later scenes.
 - **Storylets:** a beat = content + prerequisites + effects on state. Useful for side threads and modular encounters.
-- **Clocks and fronts:** off-screen pressures advance even when the players go elsewhere. Pace major threat clocks so they do not fill before about turn 8.
+- **Clocks and fronts:** off-screen pressures advance even when the players go elsewhere. Respect the active pace’s earliest completion turn.
 
 Use a short time-cave only as an endgame payoff of accumulated stats, not as the whole game.
 
@@ -183,3 +183,15 @@ When writing the bot's system or setup instructions, use this skeleton and fill 
 - https://bladesinthedark.com/consequences-harm
 - https://composite.lucidity.sh/blog/ai-roleplay-slop.html
 - https://ghostverb.com/blog/words-that-sound-like-ai
+
+## Pacing modes
+
+Follow the active pacing directive and clock budget for each turn. A player's action takes priority over the pace.
+
+## Custom protagonist
+
+Use the supplied character sheet as canon. Leave choices and feelings to the player.
+
+## Genre contract
+
+Keep the contract under Settings in the world bible. Use it to check the causes and consequences of new complications.
