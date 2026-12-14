@@ -120,7 +120,8 @@ jobs:
           done
           verify() {
             local dir=$1 name=$2
-            (cd "$dir" && grep -Fx -- "$(sha256sum "$name")" SHA256SUMS)
+            # Git Bash records binary files with a star and may use CRLF.
+            (cd "$dir" && tr -d '\r' < SHA256SUMS | sed 's/ \*/  /' | grep -Fx -- "$(sha256sum "$name")")
           }
           verify Linux Panggung-Cerita-x86_64.AppImage
           verify Windows Panggung-Cerita-Windows-x64-Setup.exe
